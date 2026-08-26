@@ -28,7 +28,7 @@ VARIANTS = {
         "flags": (
             "--sampler gpry --domain fd --likelihood marginalized_phase_distance "
             "--gpry-noise-level 1.0 --gpry-svm-threshold 20s "
-            "--gpry-trust-region-threshold 20s --gpry-seed-salt \\${SLURM_ARRAY_TASK_ID}"
+            "--gpry-trust-region-threshold 20s --gpry-max-restarts 5 --gpry-seed-salt ${SLURM_ARRAY_TASK_ID}"
         ),
         "cpus_per_task": 4,
         "memory": "8GB",
@@ -37,8 +37,7 @@ VARIANTS = {
     "esigma_gpry": {
         "flags": (
             "--sampler gpry --waveform esigma --likelihood marginalized_intrinsic "
-            "--gpry-n-initial 24 --gpry-max-total 300 --gpry-max-initial 100 "
-            "--gpry-seed-salt \\${SLURM_ARRAY_TASK_ID}"
+            "--gpry-max-restarts 5 --gpry-seed-salt ${SLURM_ARRAY_TASK_ID}"
         ),
         "cpus_per_task": 4,
         "memory": "8GB",

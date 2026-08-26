@@ -3,6 +3,7 @@ from .global_local import (
     Sampler,
     SamplerResults,
     best_of_prior_init,
+    ball_around_truth_init,
 )
 from .postprocessing import PostProcessor
 
@@ -11,5 +12,6 @@ __all__ = [
     "GlobalLocalConfig",
     "SamplerResults",
     "best_of_prior_init",
+    "ball_around_truth_init",
     "PostProcessor",
 ]

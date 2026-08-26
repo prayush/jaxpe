@@ -224,6 +224,44 @@ def best_of_prior_init(
     return y[pick]
 
 
+def ball_around_truth_init(
+    key,
+    problem,
+    n_chains: int,
+    true_params_dict: dict,
+    widths_dict: dict,
+    bounds_dict: dict,
+    n_draws: int = 20_000,
+    batch_size: int = 256,
+    top_frac: float = 0.05,
+):
+    """Chain initialization using a ball around the true injected values."""
+    key_draw, key_pick = jax.random.split(key)
+    
+    names = problem.names
+    true_vec = jnp.array([true_params_dict[n] for n in names])
+    widths_vec = jnp.array([widths_dict.get(n, 0.1) for n in names])
+    
+    draws_phys = true_vec + jax.random.normal(key_draw, (n_draws, len(names))) * widths_vec
+    
+    eps = 1e-6
+    lower = jnp.array([bounds_dict[n][0] + eps for n in names])
+    upper = jnp.array([bounds_dict[n][1] - eps for n in names])
+    draws_phys = jnp.clip(draws_phys, lower, upper)
+    
+    y = jax.vmap(problem.prior.to_unconstrained)(draws_phys)
+    
+    eval_batch = jax.jit(jax.vmap(problem.log_posterior))
+    logps = jnp.concatenate(
+        [eval_batch(y[i : i + batch_size]) for i in range(0, n_draws, batch_size)]
+    )
+    
+    n_top = max(n_chains, int(top_frac * n_draws))
+    top = jnp.argsort(logps)[-n_top:]
+    pick = jax.random.choice(key_pick, top, (n_chains,), replace=False)
+    return y[pick]
+
+
 @eqx.filter_jit
 def _global_block(flow, key, x, log_prob, logp_fn, n_steps: int):
     """n_steps of independence MH with the flow as proposal, vmapped over chains."""

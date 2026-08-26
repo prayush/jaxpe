@@ -51,7 +51,7 @@ from jaxpe.gw.likelihood import (
     ModesNetworkLikelihood,
     PhaseDistanceMarginalLikelihood,
 )
-from jaxpe.sampler import GlobalLocalConfig, Sampler, best_of_prior_init, PostProcessor
+from jaxpe.sampler import GlobalLocalConfig, Sampler, best_of_prior_init, ball_around_truth_init, PostProcessor
 from jaxpe.kernels import MALA, HMC
 from jaxpe.diagnostics.plots import corner_plot
 
@@ -572,7 +572,8 @@ def run_pe(args):
             return problem.log_likelihood_vec(x) + problem.prior.log_prob(x)
 
     out_samples = outdir / "raw_samples.npz"
-    key = jax.random.PRNGKey(cfg["seeds"]["sampler"])
+    sampler_seed = derive_noise_seed(cfg["seeds"]["sampler"], meta.get("index", 0))
+    key = jax.random.PRNGKey(sampler_seed)
 
     # Settings actually used, folded into run_config.json below so the artifact
     # reflects the run rather than the file it started from.
@@ -609,7 +610,22 @@ def run_pe(args):
 
         cfg_gl = GlobalLocalConfig(**sampler_kwargs)
         sampler = Sampler(kernel, problem=problem, config=cfg_gl)
-        x0 = best_of_prior_init(key, problem, cfg_gl.n_chains)
+        widths_dict = {
+            "chirp_mass": 5.0,
+            "mass_ratio": 0.5,
+            "spin1z": 1.0,
+            "spin2z": 1.0,
+            "luminosity_distance": 500.0,
+            "inclination": 1.5,
+            "phase": 3.0,
+            "ra": 0.2,
+            "dec": 0.2,
+            "psi": 1.5,
+            "geocent_time": 0.02
+        }
+        x0 = ball_around_truth_init(
+            key, problem, cfg_gl.n_chains, injection_params, widths_dict, bounds_dict
+        )
         res = sampler.run(key, x0=x0)
 
         # The global-local sampler works in the unconstrained space; process-samples
@@ -971,11 +987,22 @@ def process_samples(args):
         print(f"Saved {out_dir / 'posterior_samples.npy'} {phys_samples.shape}")
 
         try:
-            truths = [injection_params.get(n, None) for n in pnames]
+            plot_samples = phys_samples.copy()
+            plot_pnames = list(pnames)
+            if "mass_ratio" in plot_pnames:
+                idx = plot_pnames.index("mass_ratio")
+                q = plot_samples[:, idx]
+                plot_samples[:, idx] = q / (1.0 + q)**2
+                plot_pnames[idx] = "sym_mass_ratio"
+                if injection_params is not None and "mass_ratio" in injection_params:
+                    q_t = injection_params["mass_ratio"]
+                    injection_params["sym_mass_ratio"] = q_t / (1.0 + q_t)**2
+
+            truths = [injection_params.get(n, None) for n in plot_pnames]
             kwargs = {}
             if weighted and weights is not None:
                 kwargs["weights"] = np.asarray(weights).ravel()
-            fig = corner_plot(phys_samples, names=pnames, truths=truths, **kwargs)
+            fig = corner_plot(plot_samples, names=plot_pnames, truths=truths, **kwargs)
             fig.savefig(out_dir / "corner_thinned.png", dpi=120)
             print(f"Saved {out_dir / 'corner_thinned.png'}")
         except Exception as e:

@@ -1,0 +1,25 @@
+{
+  "chirp_mass": 43.08596708896756,
+  "mass_ratio": 0.13680954446610702,
+  "spin1z": 0.06241480947491507,
+  "spin2z": -0.09926257489684831,
+  "luminosity_distance": 1118.2902117990661,
+  "inclination": 2.1189290669425893,
+  "phase": 5.680239408039036,
+  "ra": 2.9841585707837193,
+  "dec": -0.34494308094494425,
+  "psi": 0.8788601437648029,
+  "geocent_time": 1126259462.4962146,
+  "metadata": {
+    "network": "H1,L1",
+    "noise": "zero",
+    "psd": "aligo",
+    "seed": 20260807,
+    "index": 57,
+    "noise_seed": 502622662,
+    "fiducial": false,
+    "duration": 64.0,
+    "target_snr": 11.864655753524115,
+    "target_snr_waveform": "esigma"
+  }
+}

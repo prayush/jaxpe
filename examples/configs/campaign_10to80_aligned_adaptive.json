@@ -83,8 +83,8 @@
   },
 
   "gpry": {
-    "_note": "n_initial null -> GPry's own 3*n_dim (12 for the 4-D marginalized likelihoods used here). max_total/max_initial as production_bbh.json; retune in the smoke test.",
-    "n_initial": null,
+    "_note": "n_initial 200 forces the active-learning loop to perform an initial 200-evaluation points phase to stabilize the GP surface. max_total/max_initial as production_bbh.json; retune in the smoke test.",
+    "n_initial": 200,
     "max_total": 2000,
     "max_initial": 500,
     "acquisition": null,
