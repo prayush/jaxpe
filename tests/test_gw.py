@@ -792,3 +792,22 @@ def test_detector_frame_sky_preserves_solid_angle():
         if min(ra, 2 * np.pi - ra) < 1e-3:  # skip the ra wrap
             continue
         np.testing.assert_allclose(abs(np.linalg.det(np.asarray(jax.jacobian(f)(v)))), 1.0, atol=1e-9)
+
+
+def test_imrphenomd_follows_single_precision_inputs():
+    """Single-precision inputs give a single-precision waveform close to the double one."""
+    import jax
+    from jaxpe.gw import IMRPhenomD
+
+    wf = IMRPhenomD(f_ref=20.0)
+    f = np.geomspace(20.0, 400.0, 40)
+    vals = dict(chirp_mass=30.0, mass_ratio=0.8, spin1z=0.1, spin2z=-0.2,
+                luminosity_distance=400.0, geocent_time=0.0, phase=0.0, inclination=0.0)
+    h = {}
+    for dt in (jnp.float32, jnp.float64):
+        h[dt], _ = wf({k: jnp.asarray(v, dt) for k, v in vals.items()}, jnp.asarray(f, dt))
+    assert h[jnp.float32].dtype == jnp.complex64
+    if jax.config.jax_enable_x64:
+        assert h[jnp.float64].dtype == jnp.complex128
+        ratio = np.asarray(h[jnp.float32], np.complex128) / np.asarray(h[jnp.float64])
+        assert np.abs(ratio - 1.0).max() < 2e-2  # measured 1e-3 typical, 9e-3 worst

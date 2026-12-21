@@ -31,6 +31,8 @@ import jax.numpy as jnp
 import numpy as np
 import optax
 
+from .interface import flow_log_prob
+
 
 @lru_cache(maxsize=None)
 def _adam(learning_rate: float):
@@ -53,7 +55,7 @@ def _step(flow_params, flow_static, opt_state, optimizer, loss_sum, batch):
 
     def loss_fn(params):
         flow = eqx.combine(params, flow_static)
-        return -jnp.mean(jax.vmap(flow.log_prob)(batch))
+        return -jnp.mean(jax.vmap(lambda z: flow_log_prob(flow, z))(batch))
 
     loss, grads = eqx.filter_value_and_grad(loss_fn)(flow_params)
     updates, opt_state = optimizer.update(grads, opt_state, flow_params)
@@ -101,7 +103,10 @@ def fit_flow(
     samples = np.asarray(samples)
     mean = samples.mean(axis=0)
     std = np.maximum(samples.std(axis=0), 1e-8)
-    z = (samples - mean) / std
+    flow_dtype = jax.tree_util.tree_leaves(
+        eqx.filter(proposal.flow, eqx.is_inexact_array)
+    )[0].dtype
+    z = ((samples - mean) / std).astype(flow_dtype)
     proposal = eqx.tree_at(
         lambda p: (p.mean, p.std), proposal, (jnp.asarray(mean), jnp.asarray(std))
     )

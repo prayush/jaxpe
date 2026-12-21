@@ -195,3 +195,61 @@ def test_adapt_step_every_is_validated_and_preset_builds():
     cfg = GlobalLocalConfig.short_adaptation(n_chains=500)
     assert (cfg.n_prelim_loops, cfg.n_training_loops, cfg.n_local_steps, cfg.n_chains) == (30, 20, 20, 500)
     assert GlobalLocalConfig().adapt_step_every is None  # default behaviour unchanged
+
+
+def test_global_block_matches_step_by_step_independence_mh():
+    """The batched jump block must reproduce the plain step-by-step independence sampler."""
+    from jaxpe.sampler.global_local import _global_block
+
+    n_chains, n_dim, n_steps = 64, 2, 7
+    k_flow, k_x, k_run = jax.random.split(jax.random.PRNGKey(3), 3)
+    flow = make_flow(k_flow, n_dim, flow_layers=2, nn_width=16)
+    logp_fn = lambda x: -0.5 * jnp.sum((x - 0.3) ** 2)
+    x = jax.random.normal(k_x, (n_chains, n_dim))
+    log_prob = jax.vmap(logp_fn)(x)
+
+    x_ref, lp_ref, log_q = x, log_prob, jax.vmap(flow.log_prob)(x)
+    xs_ref, n_acc = [], 0.0
+    for key in jax.random.split(k_run, n_steps):
+        k_prop, k_acc = jax.random.split(key)
+        y = flow.sample(k_prop, (n_chains,))
+        log_q_y, log_p_y = jax.vmap(flow.log_prob)(y), jax.vmap(logp_fn)(y)
+        accept = jnp.log(jax.random.uniform(k_acc, (n_chains,))) < jnp.minimum(
+            log_p_y - lp_ref + log_q - log_q_y, 0.0
+        )
+        x_ref = jnp.where(accept[:, None], y, x_ref)
+        lp_ref = jnp.where(accept, log_p_y, lp_ref)
+        log_q = jnp.where(accept, log_q_y, log_q)
+        xs_ref.append(x_ref)
+        n_acc += float(jnp.mean(accept))
+
+    x_new, lp_new, xs, lps, acc = _global_block(flow, k_run, x, log_prob, logp_fn, n_steps)
+    assert 0.0 < n_acc / n_steps < 1.0  # the comparison exercises both branches
+    np.testing.assert_allclose(xs, jnp.stack(xs_ref), rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(x_new, x_ref, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(lp_new, lp_ref, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(float(acc), n_acc / n_steps, rtol=1e-6)
+
+
+def test_single_precision_flow_and_reuse_of_compiled_code():
+    """A float32 flow returns default-precision samples and densities, trains, and two
+    flows of one architecture share their non-array parts (so compiled code is reused)."""
+    import equinox as eqx
+
+    key = jax.random.PRNGKey(0)
+    data = np.random.default_rng(0).normal(size=(2048, 2)) * [1.0, 3.0] + [2.0, -1.0]
+    flow = make_flow(key, 2, flow_layers=2, nn_width=16, dtype="float32")
+    leaves = jax.tree_util.tree_leaves(eqx.filter(flow.flow, eqx.is_inexact_array))
+    assert all(leaf.dtype == jnp.float32 for leaf in leaves)
+
+    flow, losses = fit_flow(key, flow, data, n_epochs=8, batch_size=256)
+    assert losses[-1] < losses[0]
+    y = flow.sample(key, (4000,))
+    log_q = jax.vmap(flow.log_prob)(y)
+    assert y.dtype == log_q.dtype == flow.std.dtype
+    assert bool(jnp.all(jnp.isfinite(log_q)))
+    np.testing.assert_allclose(np.asarray(y).mean(0), [2.0, -1.0], atol=0.3)
+
+    other = make_flow(jax.random.PRNGKey(1), 2, flow_layers=2, nn_width=16, dtype="float32")
+    static = lambda f: eqx.partition(f.flow, eqx.is_array)[1]
+    assert eqx.tree_equal(static(flow), static(other))

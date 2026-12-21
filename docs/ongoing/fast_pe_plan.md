@@ -74,7 +74,7 @@ jaxpe numbers are from one A40 in double precision.
 | S1 | Reference waveform found from the data, then exact reweighting to the dense likelihood | no injected truth used anywhere | not started | truth-centred today: `cli.py:626`, `cli.py:728` |
 | S2 | Decorrelating coordinates as a bijector layer: ln chirp mass, ln q, chi_eff, scaled distance, detector-frame sky, linear-free time | fewer calls at equal accuracy | in progress | detector-frame sky and arrival time: right ascension error 82 to 2.3 mbit at 35 loops; direct aligned spins bring the worst parameter from 8.7 to 5.0 mbit (run Q). Sky frame and `AlignedSpin` are now in jaxpe with tests (`jaxpe/gw/transforms.py`, `jaxpe/core/priors.py`); mass, distance and linear-free time coordinates remain |
 | S3 | Mode-by-mode relative binning and analytic phase marginalisation over cached modes | error below 0.1 in ln L against dense | not started | 22-mode version works in the benchmark driver |
-| S4 | Mixed precision: single for binned sums, double for summary data | posterior unchanged within seed noise | next | rate ceiling measured: 7 to 10 times on value and gradient; all-single returns NaN, so the mixed form is required |
+| S4 | Mixed precision: single for binned sums, double for summary data | posterior unchanged within seed noise | in progress | works in the benchmark driver: 0.006 in ln L against double, gradient rate 4 to 6 times higher; not yet in the library likelihood classes |
 | S5 | Benchmark harness in the repo reporting calls, rate and divergence from a reference | one command reproduces the table above | in progress | lives outside the repo in `gwsl-baseline/h2h` |
 | S6 | Validation ladder: Gaussian-noise injections with PP tests, real events against LVK samples | PP uniform; divergence at the seed-noise floor | not started | campaign runs are zero-noise |
 
@@ -92,7 +92,7 @@ jaxpe numbers are from one A40 in double precision.
 | A2 | Rerun the tuned sampler in the S2 coordinates | fewer calls at equal accuracy | not started | |
 | A3 | Baselines to beat: differential-evolution ensemble and nested sampling; tempered sequential Monte Carlo as the one alternative engine | head-to-head on total time, after A1f | not started | |
 | A4 | Reference found from data (S1) feeding relative binning and initialisation | no truth input | not started | |
-| A5 | Single precision and fusing waveform with likelihood inside JAX; decide on custom kernels only from the measured rate | rate measured against batch size | in progress | per-block profile of run Q; flow-fit recompiles removed (53.5 s to 41.9 s); HMC is at the bare gradient rate; flow fit and jumps are latency-bound |
+| A5 | Single precision and fusing waveform with likelihood inside JAX; decide on custom kernels only from the measured rate | rate measured against batch size | in progress | run Q 53.5 s to 9.6 s at 3.3 to 3.8 mbit (3 seeds): mixed-precision likelihood, single-precision flow, recompiles removed; flow fits are now the largest block (5.2 s) |
 | A6 | Higher modes, precession, then long 3G signals with full extrinsics | ladder S6 passes per rung | not started | |
 
 ## Track B: GPry for expensive models
@@ -229,4 +229,35 @@ jaxpe numbers are from one A40 in double precision.
   be built before any accuracy claim. After the fixes the 41.9 s of run Q splits as HMC
   20.6 s, flow fit 11.3 s, flow jumps 9.1 s, so single precision alone can remove at most
   about 18 s; the flow fit and the jumps (about 9 ms per jump step) need their own work.
+- **2026-12-22.** Correction to the profile above. Every sampler run built a new flow
+  object, and flowjax stores new function objects in each, so the jump block was recompiled
+  on each run (6.7 s) and the training step too (about 1.3 s). That compile sat inside the
+  second, supposedly compile-free, repeat of every earlier timing in this log. Of the
+  "flow jumps 9.0 s", about 6.7 s was compilation; the jump block itself costs 0.014 s per
+  call once the proposals of all 50 steps are evaluated in one batch. Fixed by reusing the
+  non-array parts of the first flow of each architecture (`jaxpe/flows/interface.py`).
+- **2026-12-22.** Mixed-precision relative-binning likelihood, in the benchmark driver
+  only. The waveform at zero coalescence time is evaluated in single precision and scaled
+  by 1e22 (squares of 1e-22 underflow single precision, the cause of the earlier NaN);
+  antenna factors and arrival times are double-precision scalars; the time phase uses the
+  arrival time minus the fiducial one; per-bin products are single, sums over bins double.
+  IMRPhenomD needed two table lookups changed so that single-precision inputs are not
+  promoted. Against the double-precision binned likelihood on 2,000 posterior samples:
+  mean 0.0000, standard deviation 0.006, largest 0.063 in ln L (the binning error itself is
+  0.03). Gradient rate 1.3e6 per second at 1,000 chains and 4.3e6 at 10,000, against 3.1e5
+  and 7.3e5. Second derivatives through the single-precision waveform are not finite, so
+  the Hessian for the start still comes from the double-precision likelihood.
+- **2026-12-22.** Single-precision flow (`GlobalLocalConfig.flow_dtype="float32"`):
+  sampling and density evaluation of 50,000 points 32 ms to 5.5 ms each, a fit of 384
+  steps 2.2 s to 1.2 s, held-out log-density unchanged (-14.36 against -14.37).
+- **2026-12-22.** Run Q with all of the above (1,000 chains, 35 loops, 7.0e6 gradient
+  calls, one A40, second repeat): 9.6 to 9.9 s over three seeds, 3.3 to 3.8 mbit against the
+  reference, R-hat 1.07 to 1.08, jump acceptance 46 to 48%, importance-weight efficiency
+  to the dense likelihood 99.9%. Split: HMC 3.4 s, flow fits 5.2 s, jumps 0.3 s, other
+  0.9 s. With the flow in double precision: 15.4 s, 3.6 mbit. The start of this work was
+  53.5 s. A fresh process still pays about 60 s of compilation, and the start point and
+  binning reference still come from an earlier run, not from the data. With 4,000 chains
+  and 5 steps per loop the time is the same (9.5 s) but R-hat is 1.9 in both
+  mixed-precision runs (1.08 in double precision); the cause is not yet identified, so
+  that setting is not recommended.
 

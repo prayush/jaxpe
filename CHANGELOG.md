@@ -6,6 +6,11 @@ Versions are derived from git tags by `setuptools-scm`.
 
 ### Fixed
 
+- **Flows of one architecture now share compiled code.** flowjax stores new function
+  objects in every flow it builds, so each `Sampler.run` recompiled the jump block and the
+  flow training step (measured 6.7 s and about 1.3 s per run on one A40). `make_flow`
+  reuses the non-array parts of the first flow built for each architecture.
+
 - **`fit_flow` recompiled on every call.** It built a new `optax.adam` object per call,
   which the compiled training function treats as a new static argument, and it shuffled
   and whitened the buffer with JAX operations that recompile for every new buffer
@@ -17,11 +22,23 @@ Versions are derived from git tags by `setuptools-scm`.
 
 ### Changed
 
+- **The flow jump block** evaluates the proposals of all its steps in batched calls and
+  runs only the accept/reject recursion step by step. Same chain for the same key.
+- **`IMRPhenomD`** follows the precision of its inputs: two table lookups no longer
+  promote single-precision inputs to double. Results for double-precision inputs are
+  unchanged.
+
 - **`HMC.step`** carries the log-density through the leapfrog scan with its gradient, so
   the end point is not evaluated a second time. No measurable change in run time on the
   benchmark above.
 
 ### Added
+
+- **Single-precision flow**: `make_flow(dtype="float32")` and
+  `GlobalLocalConfig.flow_dtype`. The flow's parameters and arithmetic are single
+  precision; samples, densities and whitening constants seen by the sampler keep the
+  default precision. Measured on one A40: sampling and density evaluation of 50,000
+  points about 6 times faster. Default unchanged (`None`).
 
 - **Detector-pair sky coordinates** (`jaxpe.gw.transforms`):
   `detector_frame_to_equatorial`, `equatorial_to_detector_frame` and the likelihood

@@ -99,6 +99,10 @@ class GlobalLocalConfig:
         Width (number of hidden units) of the neural network conditioner in each flow layer.
     nn_depth : int
         Depth (number of hidden layers) of the neural network conditioner in each flow layer.
+    flow_dtype : str | None
+        Precision of the flow's parameters and arithmetic, e.g. ``"float32"``. None
+        (default) uses the JAX default precision. Samples, densities and whitening
+        constants seen by the sampler keep the default precision either way.
     n_epochs : int
         Number of training epochs to run the flow optimizer over the buffer per training loop.
     batch_size : int
@@ -146,6 +150,7 @@ class GlobalLocalConfig:
     interval: float = 5.0
     nn_width: int = 64
     nn_depth: int = 1
+    flow_dtype: str | None = None  # e.g. "float32"; None: the JAX default
     # flow training
     n_epochs: int = 8
     batch_size: int = 1024
@@ -361,18 +366,36 @@ def ball_around_truth_init(
     return y[pick]
 
 
+# Proposals evaluated per batched call in _global_block (bounds memory at large n_chains).
+_GLOBAL_EVAL_BATCH = 65536
+
+
 @eqx.filter_jit
 def _global_block(flow, key, x, log_prob, logp_fn, n_steps: int):
-    """n_steps of independence MH with the flow as proposal, vmapped over chains."""
+    """n_steps of independence MH with the flow as proposal, vmapped over chains.
+
+    An independence proposal does not depend on the current state, so the proposals of
+    all steps, their flow densities and their target densities are computed first, in
+    batched calls, and only the accept/reject recursion is run step by step. The chain
+    is the same as the step-by-step one (same keys per step); only the order of the
+    expensive evaluations changes.
+    """
     n_chains = x.shape[0]
     log_q = jax.vmap(flow.log_prob)(x)
+    keys = jax.random.split(key, n_steps)
 
-    def step(carry, key):
-        x, log_prob, log_q = carry
-        k_prop, k_acc = jax.random.split(key)
+    def propose(key):
+        k_prop, _ = jax.random.split(key)
         y = flow.sample(k_prop, (n_chains,))
-        log_q_y = jax.vmap(flow.log_prob)(y)
-        log_p_y = jax.vmap(logp_fn)(y)
+        return y, jax.vmap(flow.log_prob)(y), jax.vmap(logp_fn)(y)
+
+    steps_per_call = max(1, min(n_steps, _GLOBAL_EVAL_BATCH // n_chains))
+    ys, log_q_ys, log_p_ys = jax.lax.map(propose, keys, batch_size=steps_per_call)
+
+    def step(carry, inputs):
+        x, log_prob, log_q = carry
+        key, y, log_q_y, log_p_y = inputs
+        _, k_acc = jax.random.split(key)
         log_ratio = log_p_y - log_prob + log_q - log_q_y
         accept = jnp.log(jax.random.uniform(k_acc, (n_chains,))) < jnp.minimum(
             log_ratio, 0.0
@@ -383,7 +406,7 @@ def _global_block(flow, key, x, log_prob, logp_fn, n_steps: int):
         return (x, log_prob, log_q), (x, log_prob, jnp.mean(accept))
 
     (x, log_prob, _), (xs, log_probs, acc) = jax.lax.scan(
-        step, (x, log_prob, log_q), jax.random.split(key, n_steps)
+        step, (x, log_prob, log_q), (keys, ys, log_q_ys, log_p_ys)
     )
     return x, log_prob, xs, log_probs, jnp.mean(acc)
 
@@ -458,6 +481,7 @@ class Sampler:
             interval=cfg.interval,
             nn_width=cfg.nn_width,
             nn_depth=cfg.nn_depth,
+            dtype=cfg.flow_dtype,
         )
         kernel = self.kernel
         target = self._target_acceptance()

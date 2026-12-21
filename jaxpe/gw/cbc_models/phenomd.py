@@ -3147,7 +3147,11 @@ def _qnm_interp(x, table):
     """Linear interp on the uniform QNMData_a grid in O(1) index arithmetic."""
     t = (x - _QNM_A_MIN) * _QNM_SCALE
     i = jnp.clip(jnp.floor(t).astype(jnp.int32), 0, _QNM_N - 2)
-    return table[i] + (t - i) * (table[i + 1] - table[i])
+    # Tables are stored in double precision; follow the caller's precision so that
+    # single-precision inputs are not silently promoted (a no-op for double inputs).
+    dt = jnp.result_type(x)
+    lo, hi = table[i].astype(dt), table[i + 1].astype(dt)
+    return lo + (t - i) * (hi - lo)
 
 
 def EradRational0815_s(eta, s):
@@ -3320,6 +3324,8 @@ def get_coeffs(theta):
     seta = jnp.abs(1 - 4 * eta) ** (1 / 2)
     chiPN = chi_s * (1 - 76 * eta / 113) + seta * chi_a
 
+    # Follow the caller's precision (see _qnm_interp); a no-op for double inputs.
+    PhenomD_coeff_table = _PhenomD_coeff_table.astype(jnp.result_type(eta))
     coeff = (
         PhenomD_coeff_table[:, 0]
         + PhenomD_coeff_table[:, 1] * eta
@@ -3523,7 +3529,7 @@ def get_delta4(
     ) / ((f1 - f2) ** 2 * (f1 - f3) ** 3 * (f2 - f3) ** 2)
 
 
-PhenomD_coeff_table = jnp.array(
+_PhenomD_coeff_table = jnp.array(
     [
         [  # rho1 (element 0)
             3931.8979897196696,
