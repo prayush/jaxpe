@@ -43,6 +43,11 @@ from .likelihood import (
     project_to_detector,
 )
 from .priors import bbh_priors, ebbh_priors
+from .transforms import (
+    detector_frame_to_equatorial,
+    equatorial_to_detector_frame,
+    with_detector_frame_sky,
+)
 from .psd import LALSIM_PSDS, aligo_zdhp_psd, lalsim_psd, psd_from_file, welch_psd
 from .cbc_models import (
     IMRPhenomD,
@@ -100,6 +105,9 @@ __all__ = [
     "fetch_open_strain",
     "bbh_priors",
     "ebbh_priors",
+    "detector_frame_to_equatorial",
+    "equatorial_to_detector_frame",
+    "with_detector_frame_sky",
     "spin_weighted_ylm",
     "ESIGMAInspiral",
     "IMRPhenomD",

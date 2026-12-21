@@ -740,3 +740,55 @@ def test_estimate_segment_duration_reproduces_campaign_10to80_lightest_case():
 
     d = estimate_segment_duration(10.0, 1.0, 10.0, 2048.0)
     assert d == 64.0
+
+
+def test_detector_frame_sky_roundtrip_and_arrival_time():
+    """The detector-pair sky frame inverts exactly and its time is the arrival time at det_a."""
+    from jaxpe.gw.detectors import DETECTORS, time_delay_from_geocenter
+    from jaxpe.gw.transforms import (
+        detector_frame_to_equatorial,
+        detector_pair_frame,
+        equatorial_to_detector_frame,
+    )
+
+    h1, l1 = DETECTORS["H1"], DETECTORS["L1"]
+    gmst = 2.4565
+    basis = detector_pair_frame(h1, l1)
+    np.testing.assert_allclose(basis @ basis.T, np.eye(3), atol=1e-14)
+
+    rng = np.random.default_rng(0)
+    ra = jnp.asarray(rng.uniform(0, 2 * np.pi, 500))
+    dec = jnp.asarray(np.arcsin(rng.uniform(-1, 1, 500)))
+    t = jnp.asarray(rng.uniform(1.9, 2.1, 500))
+    az, cz, t_det = equatorial_to_detector_frame(ra, dec, t, h1, l1, gmst)
+    ra2, dec2, t2 = detector_frame_to_equatorial(az, cz, t_det, h1, l1, gmst)
+    np.testing.assert_allclose(np.angle(np.exp(1j * (np.asarray(ra2) - np.asarray(ra)))), 0.0, atol=1e-11)
+    np.testing.assert_allclose(dec2, dec, atol=1e-11)
+    np.testing.assert_allclose(t2, t, atol=1e-13)
+
+    delay_h = jax.vmap(lambda a, d: time_delay_from_geocenter(h1, a, d, gmst))(ra, dec)
+    delay_l = jax.vmap(lambda a, d: time_delay_from_geocenter(l1, a, d, gmst))(ra, dec)
+    np.testing.assert_allclose(t_det, t + delay_h, atol=1e-13)
+    # cos_zenith alone fixes the arrival-time difference between the two detectors
+    baseline = np.linalg.norm(np.asarray(l1.location) - np.asarray(h1.location)) / 299792458.0
+    np.testing.assert_allclose(delay_l - delay_h, -baseline * np.asarray(cz), atol=1e-13)
+
+
+def test_detector_frame_sky_preserves_solid_angle():
+    """Unit Jacobian: |d(ra, sin dec, t) / d(azimuth, cos_zenith, time_det)| = 1."""
+    from jaxpe.gw.detectors import DETECTORS
+    from jaxpe.gw.transforms import detector_frame_to_equatorial
+
+    h1, l1 = DETECTORS["H1"], DETECTORS["L1"]
+
+    def f(v):
+        ra, dec, t = detector_frame_to_equatorial(v[0], v[1], v[2], h1, l1, 1.234)
+        return jnp.stack([ra, jnp.sin(dec), t])
+
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        v = jnp.asarray([rng.uniform(0.1, 6.1), rng.uniform(-0.95, 0.95), 2.0])
+        ra = float(f(v)[0])
+        if min(ra, 2 * np.pi - ra) < 1e-3:  # skip the ra wrap
+            continue
+        np.testing.assert_allclose(abs(np.linalg.det(np.asarray(jax.jacobian(f)(v)))), 1.0, atol=1e-9)

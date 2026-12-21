@@ -13,7 +13,7 @@ from jaxpe.core import Gaussian, InferenceProblem, JointPrior, Uniform
 from jaxpe.diagnostics import effective_sample_size, split_rhat
 from jaxpe.flows import fit_flow, make_flow
 from jaxpe.kernels import MALA
-from jaxpe.sampler import GlobalLocalConfig, Sampler
+from jaxpe.sampler import GlobalLocalConfig, Sampler, laplace_init
 
 SEP = 4.0  # mode separation in units of mode std (modes at +-SEP/2 ... well separated)
 
@@ -125,3 +125,29 @@ def test_sampler_with_problem_physical_output():
     assert np.all(phys[:, 0] > 0.0) and np.all(phys[:, 0] < 10.0)
     assert abs(phys[:, 0].mean() - 3.0) < 0.1
     assert abs(phys[:, 1].mean() - 1.0) < 0.15
+
+
+def test_laplace_init_recovers_gaussian_covariance_and_floors_flat_directions():
+    """On a Gaussian posterior the returned scale is the Cholesky factor of its covariance;
+    a direction with curvature below the floor gets the floor's scale."""
+    cov_like = np.array([[0.04, 0.012], [0.012, 0.01]])
+    prec = jnp.asarray(np.linalg.inv(cov_like))
+    mu = jnp.asarray([0.3, -0.2, 0.0])
+
+    def log_like(p):
+        d = jnp.stack([p["a"], p["b"]]) - mu[:2]
+        return -0.5 * d @ prec @ d  # no dependence on "c"
+
+    # unit Gaussian priors: unconstrained coordinates equal physical ones, the posterior
+    # precision is prec + 1 in (a, b), and "c" has curvature 1 from the prior alone
+    problem = InferenceProblem(JointPrior({n: Gaussian(0.0, 1.0) for n in "abc"}), log_like)
+    cov_post = np.linalg.inv(np.asarray(prec) + np.eye(2))
+    y_ref = jnp.asarray(np.append(cov_post @ np.asarray(prec) @ np.asarray(mu[:2]), 0.0))
+
+    x0, scale = laplace_init(jax.random.PRNGKey(0), problem, 4000, y_ref, inflate=2.0, min_curvature=4.0)
+    full = np.asarray(scale @ scale.T)
+    np.testing.assert_allclose(full[:2, :2], cov_post, rtol=1e-6)
+    np.testing.assert_allclose(full[2, 2], 0.25, rtol=1e-6)  # curvature 1 raised to the floor of 4
+    np.testing.assert_allclose(np.triu(np.asarray(scale), 1), 0.0, atol=1e-15)
+    np.testing.assert_allclose(np.cov(np.asarray(x0).T)[:2, :2], 4.0 * cov_post, rtol=0.1)
+    np.testing.assert_allclose(np.mean(np.asarray(x0), axis=0), y_ref, atol=0.05)

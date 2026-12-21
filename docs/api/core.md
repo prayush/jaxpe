@@ -104,6 +104,7 @@ Base class for 1-D physical parameter priors.
 - **`PowerLaw`**: A power-law prior where $$p(x) \propto x^\alpha$$.
 - **`Sine`**: A prior proportional to $$\sin(x)$$ for angles (e.g., inclination).
 - **`Cosine`**: A prior proportional to $$\cos(x)$$ for angles (e.g., declination).
+- **`AlignedSpin`**: The density of $$\chi = a\cos\theta$$ for a spin magnitude uniform on $$[0, a_{\max}]$$ and an isotropic direction, $$p(\chi) = \ln(a_{\max}/|\chi|)/(2a_{\max})$$; lets aligned-spin models sample $$\chi$$ directly.
 - **`Gaussian`**: A standard Gaussian prior parameterized by $$\mu$$ and $$\sigma$$.
 - **`Fixed`**: A delta prior for parameters pinned to a constant value.
 

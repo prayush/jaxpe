@@ -1,4 +1,5 @@
 from .priors import (
+    AlignedSpin,
     Cosine,
     Fixed,
     Gaussian,
@@ -19,6 +20,7 @@ __all__ = [
     "PowerLaw",
     "Sine",
     "Cosine",
+    "AlignedSpin",
     "Gaussian",
     "Fixed",
     "JointPrior",

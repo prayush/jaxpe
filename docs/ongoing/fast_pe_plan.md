@@ -30,6 +30,9 @@ seconds to minutes, is Track B's starting point.
 - **2026-12-21.** Work happens on the fork `prayush/jaxpe` (remote `self`).
 - **2026-12-21.** HMC plus flow is tuned thoroughly first, with the aim of beating
   differential evolution. No sampler replaces it as the default before the tuned numbers exist.
+- **Open.** Whether `GlobalLocalConfig` defaults should change to many short adapting loops
+  (20 local steps, 50 adapting loops). Measured to be decisive on one problem; changing
+  defaults affects every existing run configuration, so they are unchanged for now.
 - **2026-12-21.** `gwsl` has no licence file, so its ideas are reimplemented and its code is
   not copied.
 
@@ -67,7 +70,7 @@ jaxpe numbers are from one A40 in double precision.
 | ID | Task | Gate | Status | Evidence |
 |---|---|---|---|---|
 | S1 | Reference waveform found from the data, then exact reweighting to the dense likelihood | no injected truth used anywhere | not started | truth-centred today: `cli.py:626`, `cli.py:728` |
-| S2 | Decorrelating coordinates as a bijector layer: ln chirp mass, ln q, chi_eff, scaled distance, detector-frame sky, linear-free time | fewer calls at equal accuracy | in progress | detector-frame sky and arrival time: right ascension error 82 to 2.3 mbit at 35 loops; direct aligned spins bring the worst parameter from 8.7 to 5.0 mbit (run Q). Both live only in the benchmark driver so far |
+| S2 | Decorrelating coordinates as a bijector layer: ln chirp mass, ln q, chi_eff, scaled distance, detector-frame sky, linear-free time | fewer calls at equal accuracy | in progress | detector-frame sky and arrival time: right ascension error 82 to 2.3 mbit at 35 loops; direct aligned spins bring the worst parameter from 8.7 to 5.0 mbit (run Q). Sky frame and `AlignedSpin` are now in jaxpe with tests (`jaxpe/gw/transforms.py`, `jaxpe/core/priors.py`); mass, distance and linear-free time coordinates remain |
 | S3 | Mode-by-mode relative binning and analytic phase marginalisation over cached modes | error below 0.1 in ln L against dense | not started | 22-mode version works in the benchmark driver |
 | S4 | Mixed precision: single for binned sums, double for summary data | posterior unchanged within seed noise | not started | |
 | S5 | Benchmark harness in the repo reporting calls, rate and divergence from a reference | one command reproduces the table above | in progress | lives outside the repo in `gwsl-baseline/h2h` |
@@ -81,7 +84,7 @@ jaxpe numbers are from one A40 in double precision.
 | A1a | Adaptation schedule: many short adapting loops; separate step-size and scale updates | acceptance at target; R-hat below 1.01 | done | 50 loops of 20 local steps: acceptance 0.66 at target; declination R-hat cured by the S2 sky coordinates |
 | A1b | Flow training: epochs, schedule, buffer, architecture | jump acceptance above 10% | in progress | 45 to 52% in the new coordinates; removing jumps degrades 5.0 to 32.7 mbit; training costs about a quarter of loop time |
 | A1c | Trajectory length and acceptance target | fewest gradient calls per effective sample | in progress | runs A to D all give about 500 gradients per effective sample; sweep 2 shrinks the budget |
-| A1d | Dense mass matrix from the reference waveform's Fisher matrix | adaptation phase shortened | in progress | fixes intrinsic burn-in (chirp mass within 3.5 mbit in 12 loops) but not the sky ring |
+| A1d | Dense mass matrix from the reference waveform's Fisher matrix | adaptation phase shortened | done | `jaxpe.sampler.laplace_init`; with the S2 coordinates gives 3.3 to 5.0 mbit in 35 loops |
 | A1e | Ensemble-adapted HMC (ChEES or MEADS style) | better than A1c at 1,000+ chains | not started | |
 | A1f | Tuned result: 3 seeds, R-hat below 1.01, under 5 mbit against reference | reported with calls and rate | in progress | run P: under 2.3 mbit on 3 seeds, R-hat 1.011 to 1.022, 2.0e7 calls, 135 s; R-hat gate missed narrowly |
 | A2 | Rerun the tuned sampler in the S2 coordinates | fewer calls at equal accuracy | not started | |
@@ -177,3 +180,7 @@ jaxpe numbers are from one A40 in double precision.
   1.09. Two jaxpe seeds differ from each other by 0.5 mbit (P) and 1.4 mbit (Q), less than
   the reference code's own seed-to-seed difference of about 3 mbit, so the comparison is now
   limited by the reference samples.
+- **2026-12-21.** Ported to jaxpe on branch `fast-pe` of the fork: detector-pair sky
+  transforms, the `AlignedSpin` prior and `laplace_init`, each with tests. The benchmark
+  driver now calls the library versions and reproduces run Q: 3.4 mbit against the
+  reference, 1.3 mbit against the driver-only run, 54 s compile-free.

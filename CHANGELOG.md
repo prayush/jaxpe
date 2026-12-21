@@ -4,6 +4,26 @@ Versions are derived from git tags by `setuptools-scm`.
 
 ## Unreleased
 
+### Added
+
+- **Detector-pair sky coordinates** (`jaxpe.gw.transforms`):
+  `detector_frame_to_equatorial`, `equatorial_to_detector_frame` and the likelihood
+  wrapper `with_detector_frame_sky`. The sky is sampled as an azimuth and the cosine of
+  the zenith angle about the baseline between two detectors, with the arrival time at
+  the first detector in place of the geocentric time. Unit Jacobian, so an isotropic
+  sky prior is two uniforms.
+- **`AlignedSpin` prior** (`jaxpe.core`): the density of $\chi = a\cos\theta$ for a uniform
+  spin magnitude and isotropic direction, so aligned-spin models can sample $\chi$
+  directly.
+- **`laplace_init`** (`jaxpe.sampler`): chain start and dense HMC scale from the
+  Hessian of the log-posterior at a reference point, with a floor on flat and negative
+  curvature directions.
+
+  Measured together on GW150914 with IMRPhenomD (relative binning, 1,000 chains, one
+  A40): 3.3 to 5.0 mbit against a reference posterior over three seeds in 7.0e6
+  gradient calls, against 82 mbit at the same budget without the sky coordinates. See
+  `docs/ongoing/fast_pe_plan.md`.
+
 ### Fixed
 
 - **IMRPhenomT's coefficient solve evaluated the merger-amplitude boundary at the wrong

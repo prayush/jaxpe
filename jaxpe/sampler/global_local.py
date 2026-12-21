@@ -224,6 +224,55 @@ def best_of_prior_init(
     return y[pick]
 
 
+def laplace_init(
+    key,
+    problem,
+    n_chains: int,
+    y_ref,
+    inflate: float = 1.5,
+    min_curvature: float = 1.0,
+):
+    r"""Chain initialization and dense kernel scale from the curvature at a reference point.
+
+    Takes the Hessian $H = -\nabla\nabla \log p(y)$ of the unconstrained log-posterior at
+    ``y_ref``, forms the covariance $\Sigma = H^{-1}$ and returns
+
+    - ``x0``: ``n_chains`` draws from $N(y_{\rm ref}, \mathrm{inflate}^2\,\Sigma)$, and
+    - ``scale``: the lower-triangular Cholesky factor of $\Sigma$, in the form
+      ``HMC(scale=...)`` takes as $\sqrt{M^{-1}}$.
+
+    GW posteriors are not Gaussian: some directions are flat or have negative curvature at
+    the reference point (measured: four of twelve for GW150914 with IMRPhenomD). Eigenvalues
+    of $H$ below ``min_curvature`` are raised to it, which gives those directions a scale of
+    $1/\sqrt{\texttt{min\_curvature}}$ in unconstrained coordinates, the natural width
+    of the prior there. The start is therefore deliberately narrow, and it is only as good
+    as ``y_ref``: a mode the reference point does not belong to is not seeded, and
+    $\hat R$ cannot reveal a mode no chain visits.
+
+    Pass ``adapt_scale=False`` in :class:`GlobalLocalConfig` when using the returned scale;
+    scale adaptation would replace it with a diagonal estimate.
+
+    Parameters
+    ----------
+    y_ref : array, shape (n_dim,)
+        Reference point in unconstrained coordinates, e.g.
+        ``problem.prior.to_unconstrained(x_ref)``.
+    inflate : float, default=1.5
+        Multiplies the standard deviations of the starting draws (not the kernel scale).
+    min_curvature : float, default=1.0
+        Floor on the eigenvalues of $H$.
+    """
+    y_ref = jnp.asarray(y_ref)
+    hess = -jax.hessian(problem.log_posterior)(y_ref)
+    if not bool(jnp.all(jnp.isfinite(hess))):
+        raise ValueError("log-posterior Hessian at y_ref is not finite")
+    lam, vec = jnp.linalg.eigh(0.5 * (hess + hess.T))
+    cov = (vec / jnp.maximum(lam, min_curvature)) @ vec.T
+    scale = jnp.linalg.cholesky(0.5 * (cov + cov.T))
+    z = jax.random.normal(key, (n_chains, y_ref.shape[0]), dtype=y_ref.dtype)
+    return y_ref + inflate * z @ scale.T, scale
+
+
 def ball_around_truth_init(
     key,
     problem,

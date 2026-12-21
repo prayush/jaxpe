@@ -8,6 +8,7 @@ from scipy.integrate import quad
 
 from jaxpe.core import (
     Affine,
+    AlignedSpin,
     Cosine,
     Gaussian,
     Identity,
@@ -131,3 +132,20 @@ def test_problem_maps_nan_to_neg_inf():
     joint = JointPrior({"a": Uniform(low=0.0, high=1.0)})
     problem = InferenceProblem(prior=joint, log_likelihood=lambda p: jnp.nan * p["a"])
     assert problem.log_posterior(jnp.asarray([0.3])) == -jnp.inf
+
+
+def test_aligned_spin_prior_is_the_marginal_of_magnitude_times_cosine():
+    """AlignedSpin is p(chi) for chi = a cos(theta), a ~ U[0, a_max], cos(theta) ~ U[-1, 1]."""
+    a_max = 0.99
+    prior = AlignedSpin(a_max)
+    # normalised (integrable log singularity at 0: integrate the two halves separately)
+    half, _ = quad(lambda x: float(np.exp(prior.log_prob(x))), 0.0, a_max)
+    np.testing.assert_allclose(2.0 * half, 1.0, atol=1e-6)
+    assert not np.isfinite(float(prior.log_prob(1.0)))
+    # analytic CDF of the product distribution, against the sampler
+    x = np.asarray(prior.sample(jax.random.PRNGKey(0), (200_000,)))
+    assert np.all(np.abs(x) < a_max)
+    for c in (-0.6, -0.2, 0.05, 0.3, 0.8):
+        r = abs(c) / a_max
+        cdf = 0.5 + np.sign(c) * 0.5 * r * (1.0 - np.log(r))
+        np.testing.assert_allclose(np.mean(x < c), cdf, atol=4e-3)

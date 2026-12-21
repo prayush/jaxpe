@@ -192,6 +192,47 @@ class Cosine(Prior):
         return Interval(self.low, self.high)
 
 
+class AlignedSpin(Prior):
+    r"""Prior on the aligned component $\chi = a \cos\theta$ of an isotropic spin.
+
+    For a spin magnitude $a \sim U[0, a_{\max}]$ and an isotropic direction
+    ($\cos\theta \sim U[-1, 1]$) the component along the orbital angular momentum has
+    density
+
+    $$ p(\chi) = \frac{1}{2 a_{\max}} \ln\frac{a_{\max}}{|\chi|},
+       \qquad |\chi| < a_{\max}. $$
+
+    An aligned-spin waveform depends on $a$ and $\theta$ only through $\chi$, so sampling
+    $\chi$ with this prior gives the same posterior on $\chi$ as sampling
+    $(a, \cos\theta)$, with one dimension fewer per spin and without the hyperbolic
+    degeneracy between the two. The density has an integrable logarithmic singularity
+    at $\chi = 0$.
+
+    Parameters
+    ----------
+    a_max : float, default=0.99
+        Largest spin magnitude.
+    """
+
+    a_max: float = 0.99
+
+    def log_prob(self, x):
+        r = jnp.abs(x) / self.a_max
+        safe = jnp.clip(r, jnp.finfo(jnp.result_type(float)).tiny, 1.0)
+        return jnp.where(
+            r < 1.0, jnp.log(-jnp.log(safe)) - jnp.log(2.0 * self.a_max), -jnp.inf
+        )
+
+    def sample(self, key, shape=()):
+        k_mag, k_cos = jax.random.split(key)
+        mag = self.a_max * jax.random.uniform(k_mag, shape)
+        return mag * jax.random.uniform(k_cos, shape, minval=-1.0, maxval=1.0)
+
+    @property
+    def bijection(self):
+        return Interval(-self.a_max, self.a_max)
+
+
 class Gaussian(Prior):
     """A standard Gaussian (Normal) prior distribution.
 
