@@ -199,3 +199,9 @@ jaxpe numbers are from one A40 in double precision.
   the adapted one, so that test did not stress adaptation. Found that
   `jaxpe.drivers.relative_binning_pe.map_laplace` already provides a Newton search to the
   mode plus Laplace covariance; `laplace_init` overlaps with it and should be reconciled.
+- **2026-12-21.** Neutron-star test repeated from a step size ten times too small (0.001).
+  All three schedules adapt it to about 0.02 and end at R-hat 1.12 to 1.13, again
+  indistinguishable. The adapted step size is 0.02 here against 0.008 when starting from 0.01,
+  at the same acceptance near 0.6, so acceptance does not determine the step size uniquely
+  on this problem; the larger value mixes better (R-hat 1.12 against 1.19, flow jumps 15 to
+  23% against 5 to 10%).
