@@ -111,6 +111,15 @@ class GlobalLocalConfig:
     adapt_scale : bool
         If True, the local kernel's preconditioner (covariance/scale) is adapted
         during the training phase using the sample buffer.
+    adapt_step_every : int | None
+        If None (default), the step size gets one Robbins-Monro update per adapting loop,
+        from that loop's mean acceptance. If an integer ``k``, each adapting loop's local
+        block is run in segments of ``k`` steps and the step size is updated after every
+        segment, so it gets ``n_local_steps // k`` updates per loop while the scale is
+        still updated once per loop. ``k`` must divide ``n_local_steps`` and be a multiple
+        of ``local_thin``. Production loops are unaffected (adaptation is off there).
+        This holds acceptance at its target through each adapting loop; it does not by
+        itself make a short warm-up converge (see ``short_adaptation``).
     target_acceptance : float | None
         Target acceptance rate for step size adaptation. If None, it defaults to a
         kernel-specific optimal value (e.g., 0.574 for MALA).
@@ -144,11 +153,52 @@ class GlobalLocalConfig:
     # adaptation
     adapt_step_size: bool = True
     adapt_scale: bool = True
+    adapt_step_every: int | None = None  # None: one step-size update per adapting loop
     target_acceptance: float | None = None  # default looked up per kernel type
     use_global: bool = True
     # checkpointing
     checkpoint_every_n_training: int = 1
     checkpoint_every_n_production: int = 50
+
+    def __post_init__(self):
+        k = self.adapt_step_every
+        if k is not None and (
+            k <= 0 or self.n_local_steps % k != 0 or k % self.local_thin != 0
+        ):
+            raise ValueError(
+                f"adapt_step_every={k} must be positive, divide n_local_steps="
+                f"{self.n_local_steps} and be a multiple of local_thin={self.local_thin}"
+            )
+
+    @classmethod
+    def short_adaptation(cls, **overrides):
+        """Preset: many short adapting loops, 50 of 20 local steps, then 50 production loops.
+
+        Each adapting loop gives the step size one bounded update, the scale one update
+        and (in training loops) the flow one round of fitting and jumps, so many short
+        loops adapt all three more often for the same number of local steps. Measured on
+        GW150914 with IMRPhenomD, relative binning and 1,000 chains from a prior-draw
+        start, this schedule converged (2.3 mbit against a reference posterior, R-hat
+        1.011) where 10 adapting loops of 100 steps did not (17 mbit, R-hat 1.24) at the
+        same gradient budget. Updating the step size more often inside long loops
+        (``adapt_step_every``) did not close that gap, so the benefit is not from the
+        step size alone. On a binary-neutron-star problem started at the mode with a
+        fixed Laplace scale the preset showed no advantage. See
+        ``docs/ongoing/fast_pe_plan.md``.
+
+        Each loop adds only ``n_chains * n_local_steps / local_thin`` samples to the
+        flow's buffer, so this preset assumes many chains (hundreds or more); it has not
+        been validated at the ~100 chains the configuration file defaults to.
+        ``adapt_step_every`` is the alternative that keeps long loops.
+        """
+        values = dict(
+            n_prelim_loops=30,
+            n_training_loops=20,
+            n_production_loops=50,
+            n_local_steps=20,
+        )
+        values.update(overrides)
+        return cls(**values)
 
 
 @dataclass
@@ -473,17 +523,48 @@ class Sampler:
             for loop in range(loop_idx, cfg.n_prelim_loops + cfg.n_training_loops):
                 warmup = loop < cfg.n_prelim_loops
                 key, k_loc, k_fit, k_glob = jax.random.split(key, 4)
-                states, xs, logps, infos = run_chains(
-                    k_loc,
-                    kernel,
-                    self.logp_fn,
-                    x0,
-                    cfg.n_local_steps,
-                    thin=cfg.local_thin,
-                )
+                step_adapts = cfg.adapt_step_size and type(kernel).has_accept_prob
+                if cfg.adapt_step_every is None or not step_adapts:
+                    states, xs, logps, infos = run_chains(
+                        k_loc,
+                        kernel,
+                        self.logp_fn,
+                        x0,
+                        cfg.n_local_steps,
+                        thin=cfg.local_thin,
+                    )
+                    acc = float(jnp.mean(infos.accepted))
+                else:
+                    # Step size updated after every segment of the local block; the last
+                    # segment's update is left to the once-per-loop update below.
+                    n_seg = cfg.n_local_steps // cfg.adapt_step_every
+                    seg_xs, seg_acc = [], []
+                    for i_seg, k_seg in enumerate(jax.random.split(k_loc, n_seg)):
+                        states, xs, logps, infos = run_chains(
+                            k_seg,
+                            kernel,
+                            self.logp_fn,
+                            x0,
+                            cfg.adapt_step_every,
+                            thin=cfg.local_thin,
+                        )
+                        x0 = states.x
+                        acc = float(jnp.mean(infos.accepted))
+                        seg_xs.append(xs)
+                        seg_acc.append(acc)
+                        if i_seg < n_seg - 1:
+                            kernel = with_updates(
+                                kernel,
+                                step_size=adapted_step_size(
+                                    kernel.step_size, acc, target
+                                ),
+                            )
+                    xs = jnp.concatenate(seg_xs)
+                    local_acc_loop = float(np.mean(seg_acc))
                 x0, logp0 = states.x, states.log_prob
-                acc = float(jnp.mean(infos.accepted))
-                local_acc.append(acc)
+                local_acc.append(
+                    acc if cfg.adapt_step_every is None or not step_adapts else local_acc_loop
+                )
 
                 new_samples = xs.reshape(-1, self.n_dim)
                 if not warmup:

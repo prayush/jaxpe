@@ -30,9 +30,9 @@ seconds to minutes, is Track B's starting point.
 - **2026-12-21.** Work happens on the fork `prayush/jaxpe` (remote `self`).
 - **2026-12-21.** HMC plus flow is tuned thoroughly first, with the aim of beating
   differential evolution. No sampler replaces it as the default before the tuned numbers exist.
-- **Open.** Whether `GlobalLocalConfig` defaults should change to many short adapting loops
-  (20 local steps, 50 adapting loops). Measured to be decisive on one problem; changing
-  defaults affects every existing run configuration, so they are unchanged for now.
+- **2026-12-21.** `GlobalLocalConfig` defaults stay as they are. The tuned schedule is the
+  preset `GlobalLocalConfig.short_adaptation()`. The condition for changing defaults was
+  that a second problem shows the same benefit; the neutron-star test did not.
 - **2026-12-21.** `gwsl` has no licence file, so its ideas are reimplemented and its code is
   not copied.
 
@@ -59,6 +59,8 @@ jaxpe numbers are from one A40 in double precision.
 | Run Q time split (35 loops, 55 s) | HMC about 38 s, flow training about 13 s, flow jumps about 4 s | — | from runs with parts switched off; HMC alone runs at 1.8e5 gradients per s |
 | Run Q without flow jumps | 32.7 mbit, R-hat 4.1 | — | the flow jumps are needed at this budget |
 | Runs P and Q over 3 seeds | P: 2.0 to 2.3 mbit, R-hat 1.011 to 1.022; Q: 3.3 to 5.0 mbit, R-hat 1.07 to 1.09 | seed pairs differ by about 3 mbit | jaxpe seed pairs differ by 0.5 mbit (P) and 1.4 mbit (Q) |
+| Long loops with per-segment step-size updates (runs X, Z) against per-loop control (Y), 10 adapting loops of 100 | 8.8 and 18.3 mbit against 17.4 mbit; R-hat 1.21 to 1.24 | — | same 2.0e7 calls as run P (2.3 mbit); step-size update frequency alone does not explain run P |
+| Neutron star in Cosmic Explorer, 4-D, start at mode, fixed Laplace scale: three schedules | R-hat 1.19 to 1.20 for all three; flow jumps accept 5 to 10% | — | no schedule better; none converged with 10 leapfrog steps |
 | Gradient rate, dense | 1.8e4 per s at batch 1e4 | — | 3,505 frequencies |
 | Gradient rate, relative binning | 7.3e5 per s at batch 1e4 | — | 61 bins |
 | Value rate, relative binning | 1.9e6 per s at batch 1e5 | above 1e7 per s (estimate) | estimate from 7.4e6 calls in 0.49 s |
@@ -184,3 +186,16 @@ jaxpe numbers are from one A40 in double precision.
   transforms, the `AlignedSpin` prior and `laplace_init`, each with tests. The benchmark
   driver now calls the library versions and reproduces run Q: 3.4 mbit against the
   reference, 1.3 mbit against the driver-only run, 54 s compile-free.
+- **2026-12-21.** Added `GlobalLocalConfig.short_adaptation()` and the option
+  `adapt_step_every` (step size updated every k steps inside adapting loops), both tested.
+  Tested on two problems. On GW150914 with long loops, per-segment updates hold acceptance
+  at 0.65 through adaptation but the runs end at 8.8 and 18.3 mbit against 17.4 mbit for the
+  per-loop control and 2.3 mbit for the preset, all at 2.0e7 gradient calls. The earlier
+  explanation, that short loops help only by giving the step size more updates, is therefore
+  wrong or incomplete: short loops also update the scale and run flow rounds more often
+  (20 flow rounds in run P against 4 here). On a neutron-star signal in Cosmic Explorer
+  (4-D, start at the mode, fixed Laplace scale) the three schedules are indistinguishable,
+  R-hat 1.19 to 1.20, and none converged; the initial step size there happened to be near
+  the adapted one, so that test did not stress adaptation. Found that
+  `jaxpe.drivers.relative_binning_pe.map_laplace` already provides a Newton search to the
+  mode plus Laplace covariance; `laplace_init` overlaps with it and should be reconciled.

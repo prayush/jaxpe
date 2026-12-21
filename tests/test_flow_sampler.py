@@ -151,3 +151,47 @@ def test_laplace_init_recovers_gaussian_covariance_and_floors_flat_directions():
     np.testing.assert_allclose(np.triu(np.asarray(scale), 1), 0.0, atol=1e-15)
     np.testing.assert_allclose(np.cov(np.asarray(x0).T)[:2, :2], 4.0 * cov_post, rtol=0.1)
     np.testing.assert_allclose(np.mean(np.asarray(x0), axis=0), y_ref, atol=0.05)
+
+
+def _step_size_after_warmup(cfg, start=1e-3):
+    """Final HMC step size on a 4-D unit Gaussian after an adaptation-only run."""
+    from jaxpe.kernels import HMC
+
+    problem = InferenceProblem(
+        JointPrior({n: Uniform(-50.0, 50.0) for n in "abcd"}),
+        lambda p: -0.5 * sum(p[n] ** 2 for n in "abcd"),
+    )
+    x0 = jax.vmap(problem.prior.to_unconstrained)(
+        jax.random.normal(jax.random.PRNGKey(1), (64, 4))
+    )
+    sampler = Sampler(HMC(step_size=start, n_leapfrog=5), problem=problem, config=cfg)
+    res = sampler.run(jax.random.PRNGKey(0), x0=x0)
+    return float(res.kernel.step_size), res
+
+
+def test_adapt_step_every_converges_where_one_update_per_loop_cannot():
+    """Same gradient budget; per-segment updates reach the target acceptance, one update
+    per loop cannot grow the step size fast enough (each update is at most a factor e^0.35)."""
+    base = dict(
+        n_chains=64, n_prelim_loops=4, n_training_loops=0, n_production_loops=1,
+        n_local_steps=100, local_thin=5, adapt_scale=False, use_global=False,
+    )
+    eps_loop, res_loop = _step_size_after_warmup(GlobalLocalConfig(**base))
+    eps_seg, res_seg = _step_size_after_warmup(GlobalLocalConfig(adapt_step_every=5, **base))
+    assert eps_loop < 1e-3 * np.exp(0.35 * 4) * 1.0001  # bounded by four updates
+    assert res_loop.local_acceptance[-1] > 0.95  # still far too small a step
+    assert eps_seg > 10 * eps_loop  # the posterior width in unconstrained coordinates is 0.04
+    assert 0.45 < res_seg.local_acceptance[-1] < 0.85  # near the 0.65 HMC target
+    assert res_seg.samples.shape == res_loop.samples.shape
+
+
+def test_adapt_step_every_is_validated_and_preset_builds():
+    import pytest
+
+    with pytest.raises(ValueError, match="adapt_step_every"):
+        GlobalLocalConfig(n_local_steps=100, local_thin=5, adapt_step_every=7)
+    with pytest.raises(ValueError, match="adapt_step_every"):
+        GlobalLocalConfig(n_local_steps=100, local_thin=5, adapt_step_every=30)
+    cfg = GlobalLocalConfig.short_adaptation(n_chains=500)
+    assert (cfg.n_prelim_loops, cfg.n_training_loops, cfg.n_local_steps, cfg.n_chains) == (30, 20, 20, 500)
+    assert GlobalLocalConfig().adapt_step_every is None  # default behaviour unchanged
