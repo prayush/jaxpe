@@ -74,7 +74,7 @@ jaxpe numbers are from one A40 in double precision.
 | S1 | Reference waveform found from the data, then exact reweighting to the dense likelihood | no injected truth used anywhere | not started | truth-centred today: `cli.py:626`, `cli.py:728` |
 | S2 | Decorrelating coordinates as a bijector layer: ln chirp mass, ln q, chi_eff, scaled distance, detector-frame sky, linear-free time | fewer calls at equal accuracy | in progress | detector-frame sky and arrival time: right ascension error 82 to 2.3 mbit at 35 loops; direct aligned spins bring the worst parameter from 8.7 to 5.0 mbit (run Q). Sky frame and `AlignedSpin` are now in jaxpe with tests (`jaxpe/gw/transforms.py`, `jaxpe/core/priors.py`); mass, distance and linear-free time coordinates remain |
 | S3 | Mode-by-mode relative binning and analytic phase marginalisation over cached modes | error below 0.1 in ln L against dense | not started | 22-mode version works in the benchmark driver |
-| S4 | Mixed precision: single for binned sums, double for summary data | posterior unchanged within seed noise | not started | |
+| S4 | Mixed precision: single for binned sums, double for summary data | posterior unchanged within seed noise | next | rate ceiling measured: 7 to 10 times on value and gradient; all-single returns NaN, so the mixed form is required |
 | S5 | Benchmark harness in the repo reporting calls, rate and divergence from a reference | one command reproduces the table above | in progress | lives outside the repo in `gwsl-baseline/h2h` |
 | S6 | Validation ladder: Gaussian-noise injections with PP tests, real events against LVK samples | PP uniform; divergence at the seed-noise floor | not started | campaign runs are zero-noise |
 
@@ -92,7 +92,7 @@ jaxpe numbers are from one A40 in double precision.
 | A2 | Rerun the tuned sampler in the S2 coordinates | fewer calls at equal accuracy | not started | |
 | A3 | Baselines to beat: differential-evolution ensemble and nested sampling; tempered sequential Monte Carlo as the one alternative engine | head-to-head on total time, after A1f | not started | |
 | A4 | Reference found from data (S1) feeding relative binning and initialisation | no truth input | not started | |
-| A5 | Single precision and fusing waveform with likelihood inside JAX; decide on custom kernels only from the measured rate | rate measured against batch size | not started | |
+| A5 | Single precision and fusing waveform with likelihood inside JAX; decide on custom kernels only from the measured rate | rate measured against batch size | in progress | per-block profile of run Q; flow-fit recompiles removed (53.5 s to 41.9 s); HMC is at the bare gradient rate; flow fit and jumps are latency-bound |
 | A6 | Higher modes, precession, then long 3G signals with full extrinsics | ladder S6 passes per rung | not started | |
 
 ## Track B: GPry for expensive models
@@ -205,3 +205,28 @@ jaxpe numbers are from one A40 in double precision.
   at the same acceptance near 0.6, so acceptance does not determine the step size uniquely
   on this problem; the larger value mixes better (R-hat 1.12 against 1.19, flow jumps 15 to
   23% against 5 to 10%).
+- **2026-12-21.** Rate work, GW150914 run Q (1,000 chains, 35 loops, 7.0e6 gradient calls,
+  one A40, compile-free). Each block of the sampler was timed with a device sync. Before:
+  53.5 s = HMC 20.5 + flow fit 23.2 + flow jumps 9.0. The earlier split quoted here (HMC
+  about 38 s, flow training about 13 s) came from differencing runs and was wrong. HMC
+  already runs at the bare gradient rate (3.4e5 per second at 1,000 chains). The flow fit
+  was recompiling on every call for two reasons: a new optimizer object per call, and
+  shuffling and whitening done as JAX operations on a buffer whose length changes each loop.
+  Both fixed in `jaxpe/flows/trainer.py`: flow fit 23.2 s to 11.3 s, run Q 53.5 s to 41.9 s
+  at 3.9 mbit, R-hat 1.05. What remains in the fit is about 6.7 ms per optimizer step
+  (1,680 steps), which is per-call latency and not arithmetic. Two flow epochs in place of
+  eight: 34.5 s, 5.8 mbit, R-hat 1.12. Removing the repeated log-density evaluation in the
+  HMC kernel changed HMC time by nothing measurable (20.5 s to 20.6 s).
+- **2026-12-21.** Chains against steps at the same 7.0e6 calls. 4,000 chains with 5 steps
+  per loop: HMC 12.0 s (5.9e5 per second) but flow jumps 15.0 s, total 39.0 s, 5.0 mbit,
+  R-hat 1.08; no net gain over 1,000 chains. With two epochs it reached 31.5 s but R-hat
+  1.83 on distance (7.6 mbit), so that setting is rejected. 10,000 chains with 14 or 7
+  loops: 13.7 and 15.7 mbit, R-hat 1.21 and 1.26; too few steps per chain.
+- **2026-12-21.** Single-precision ceiling for the relative-binning posterior on the A40:
+  value and gradient 3.2e6 per second at 1,000 chains and 5.3e6 at 100,000, against 3.1e5
+  and 7.8e5 in double precision (7 to 10 times). This is a rate only: with everything in
+  single precision the likelihood returned NaN, so a mixed-precision likelihood (S4) has to
+  be built before any accuracy claim. After the fixes the 41.9 s of run Q splits as HMC
+  20.6 s, flow fit 11.3 s, flow jumps 9.1 s, so single precision alone can remove at most
+  about 18 s; the flow fit and the jumps (about 9 ms per jump step) need their own work.
+

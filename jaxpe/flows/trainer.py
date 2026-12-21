@@ -23,31 +23,41 @@ have explored, establishing a global, data-driven proposal for Metropolis-Hastin
 that satisfies detailed balance.
 """
 
+from functools import lru_cache
+
 import equinox as eqx
 import jax
 import jax.numpy as jnp
+import numpy as np
 import optax
 
 
-@eqx.filter_jit
-def _epoch(flow_params, flow_static, opt_state, optimizer, batches):
-    """One pass over pre-batched data of shape (n_batches, batch_size, n_dim)."""
+@lru_cache(maxsize=None)
+def _adam(learning_rate: float):
+    """One optimizer object per learning rate.
 
-    def loss_fn(params, batch):
+    ``_step`` is compiled per distinct static argument, and a freshly built
+    ``optax.adam`` is a new object every time, so building it inside ``fit_flow``
+    recompiled it on every call.
+    """
+    return optax.adam(learning_rate)
+
+
+@eqx.filter_jit
+def _step(flow_params, flow_static, opt_state, optimizer, loss_sum, batch):
+    """One Adam step on a batch of shape (batch_size, n_dim).
+
+    Compiled per batch shape, not per number of batches, so a replay buffer that grows
+    from one fit to the next does not trigger a recompile.
+    """
+
+    def loss_fn(params):
         flow = eqx.combine(params, flow_static)
         return -jnp.mean(jax.vmap(flow.log_prob)(batch))
 
-    def step(carry, batch):
-        params, opt_state = carry
-        loss, grads = eqx.filter_value_and_grad(loss_fn)(params, batch)
-        updates, opt_state = optimizer.update(grads, opt_state, params)
-        params = eqx.apply_updates(params, updates)
-        return (params, opt_state), loss
-
-    (flow_params, opt_state), losses = jax.lax.scan(
-        step, (flow_params, opt_state), batches
-    )
-    return flow_params, opt_state, jnp.mean(losses)
+    loss, grads = eqx.filter_value_and_grad(loss_fn)(flow_params)
+    updates, opt_state = optimizer.update(grads, opt_state, flow_params)
+    return eqx.apply_updates(flow_params, updates), opt_state, loss_sum + loss
 
 
 def fit_flow(
@@ -68,7 +78,7 @@ def fit_flow(
     Parameters
     ----------
     key : jax.random.PRNGKey
-        PRNG key for random batch permutation.
+        PRNG key; seeds the NumPy generator that shuffles the batches.
     proposal : FlowProposal
         The initial un-trained (or partially trained) flow.
     samples : jax.Array
@@ -85,28 +95,35 @@ def fit_flow(
     tuple[FlowProposal, list]
         The trained flow proposal and a list of the mean loss per epoch.
     """
-    mean = jnp.mean(samples, axis=0)
-    std = jnp.maximum(jnp.std(samples, axis=0), 1e-8)
-    proposal = eqx.tree_at(lambda p: (p.mean, p.std), proposal, (mean, std))
+    # Whitening, shuffling and batching are done on the host with NumPy: as JAX
+    # operations each would be recompiled for every new buffer length, which costs far
+    # more than the fit while the replay buffer is still filling.
+    samples = np.asarray(samples)
+    mean = samples.mean(axis=0)
+    std = np.maximum(samples.std(axis=0), 1e-8)
     z = (samples - mean) / std
+    proposal = eqx.tree_at(
+        lambda p: (p.mean, p.std), proposal, (jnp.asarray(mean), jnp.asarray(std))
+    )
 
     n = z.shape[0]
     batch_size = min(batch_size, n)
     n_batches = n // batch_size
 
-    optimizer = optax.adam(learning_rate)
+    optimizer = _adam(float(learning_rate))
     flow_params, flow_static = eqx.partition(proposal.flow, eqx.is_inexact_array)
     opt_state = optimizer.init(flow_params)
+    rng = np.random.default_rng(np.asarray(jax.random.key_data(key)).ravel())
 
     losses = []
     for _ in range(n_epochs):
-        key, sub = jax.random.split(key)
-        perm = jax.random.permutation(sub, n)[: n_batches * batch_size]
-        batches = z[perm].reshape(n_batches, batch_size, -1)
-        flow_params, opt_state, loss = _epoch(
-            flow_params, flow_static, opt_state, optimizer, batches
-        )
-        losses.append(float(loss))
+        perm = rng.permutation(n)[: n_batches * batch_size]
+        loss_sum = jnp.zeros((), z.dtype)
+        for batch in z[perm].reshape(n_batches, batch_size, -1):
+            flow_params, opt_state, loss_sum = _step(
+                flow_params, flow_static, opt_state, optimizer, loss_sum, batch
+            )
+        losses.append(float(loss_sum) / n_batches)
 
     flow = eqx.combine(flow_params, flow_static)
     return eqx.tree_at(lambda p: p.flow, proposal, flow), losses

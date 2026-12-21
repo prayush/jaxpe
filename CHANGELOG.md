@@ -4,6 +4,23 @@ Versions are derived from git tags by `setuptools-scm`.
 
 ## Unreleased
 
+### Fixed
+
+- **`fit_flow` recompiled on every call.** It built a new `optax.adam` object per call,
+  which the compiled training function treats as a new static argument, and it shuffled
+  and whitened the buffer with JAX operations that recompile for every new buffer
+  length. The optimizer is now cached per learning rate, the training step is compiled
+  per batch shape, and shuffling and whitening run on the host with NumPy. Measured on
+  GW150914 (1,000 chains, 10 fits, one A40): 23.2 s to 11.3 s of flow fitting in a 53.5 s
+  run. The batch order now comes from a NumPy generator seeded by the key, so fits are
+  reproducible but not bit-identical to earlier versions.
+
+### Changed
+
+- **`HMC.step`** carries the log-density through the leapfrog scan with its gradient, so
+  the end point is not evaluated a second time. No measurable change in run time on the
+  benchmark above.
+
 ### Added
 
 - **Detector-pair sky coordinates** (`jaxpe.gw.transforms`):

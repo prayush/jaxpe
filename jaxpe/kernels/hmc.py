@@ -103,18 +103,22 @@ class HMC(Kernel):
 
         p0 = draw(jax.random.normal(key_mom, state.x.shape, state.x.dtype))
 
+        # The log-density is carried with its gradient, so the end point needs no
+        # further evaluation: n_leapfrog value-and-gradient calls per step in total.
         def leapfrog(carry, _):
-            x, p, grad = carry
+            x, p, _, grad = carry
             p = p + 0.5 * eps * grad
             x = x + eps * m_inv(p)
-            _, grad = grad_fn(x)
+            logp, grad = grad_fn(x)
             p = p + 0.5 * eps * grad
-            return (x, p, grad), None
+            return (x, p, logp, grad), None
 
-        (x_new, p_new, grad_new), _ = jax.lax.scan(
-            leapfrog, (state.x, p0, state.grad), None, length=self.n_leapfrog
+        (x_new, p_new, logp_new, grad_new), _ = jax.lax.scan(
+            leapfrog,
+            (state.x, p0, state.log_prob, state.grad),
+            None,
+            length=self.n_leapfrog,
         )
-        logp_new = logp_fn(x_new)
 
         kinetic0 = 0.5 * jnp.sum(half_t(p0) ** 2)
         kinetic1 = 0.5 * jnp.sum(half_t(p_new) ** 2)
