@@ -4380,13 +4380,14 @@ def Amp(
     return Amp0 * Amp * (M_s**2.0) / dist_s
 
 
-def _gen_IMRPhenomD(
+def _amp_phase_IMRPhenomD(
     f,
     theta_intrinsic,
     theta_extrinsic,
     coeffs,
     f_ref: float,
 ):
+    """Amplitude and phase of the binary-black-hole waveform, h = A exp(-i Psi)."""
     M_s = (theta_intrinsic[0] + theta_intrinsic[1]) * MTSUN
 
     # Shift phase so that peak amplitude matches t = 0
@@ -4409,7 +4410,17 @@ def _gen_IMRPhenomD(
     )
 
     A = Amp(f, theta_intrinsic, coeffs, transition_freqs, D=theta_extrinsic[0])
+    return A, Psi
 
+
+def _gen_IMRPhenomD(
+    f,
+    theta_intrinsic,
+    theta_extrinsic,
+    coeffs,
+    f_ref: float,
+):
+    A, Psi = _amp_phase_IMRPhenomD(f, theta_intrinsic, theta_extrinsic, coeffs, f_ref)
     h0 = A * jnp.exp(1j * -Psi)
     return h0
 

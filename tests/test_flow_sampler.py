@@ -253,3 +253,19 @@ def test_single_precision_flow_and_reuse_of_compiled_code():
     other = make_flow(jax.random.PRNGKey(1), 2, flow_layers=2, nn_width=16, dtype="float32")
     static = lambda f: eqx.partition(f.flow, eqx.is_array)[1]
     assert eqx.tree_equal(static(flow), static(other))
+
+
+def test_reseed_strays_moves_only_chains_far_below_the_median():
+    from jaxpe.sampler.global_local import _reseed_strays
+
+    x = jnp.arange(12.0).reshape(6, 2)
+    log_prob = jnp.asarray([-1.0, -2.0, -60.0, -1.5, jnp.nan, -0.5])
+    x_new, lp_new, n = _reseed_strays(jax.random.PRNGKey(0), x, log_prob, below=30.0)
+    assert n == 2
+    good = [0, 1, 3, 5]
+    np.testing.assert_array_equal(x_new[jnp.asarray(good)], x[jnp.asarray(good)])
+    for bad in (2, 4):
+        match = [g for g in good if np.array_equal(x_new[bad], x[g])]
+        assert len(match) == 1 and float(lp_new[bad]) == float(log_prob[match[0]])
+    # nothing to do, and nothing sensible to do when every chain is below
+    assert _reseed_strays(jax.random.PRNGKey(0), x, log_prob[jnp.asarray(good + [0, 1])], 30.0)[2] == 0

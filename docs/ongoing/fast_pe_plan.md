@@ -88,6 +88,7 @@ jaxpe numbers are from one A40 in double precision.
 | A1c | Trajectory length and acceptance target | fewest gradient calls per effective sample | in progress | runs A to D all give about 500 gradients per effective sample; sweep 2 shrinks the budget |
 | A1d | Dense mass matrix from the reference waveform's Fisher matrix | adaptation phase shortened | done | `jaxpe.sampler.laplace_init`; with the S2 coordinates gives 3.3 to 5.0 mbit in 35 loops |
 | A1e | Ensemble-adapted HMC (ChEES or MEADS style) | better than A1c at 1,000+ chains | not started | |
+| A1g | Stopping rule from convergence (jump acceptance plateau, R-hat) instead of fixed loop counts | same rule reaches the seed-noise floor on GW150914, GW170817 and a low-mass black-hole binary | next | fixed 35 loops: 3.5 mbit on GW150914, 1.8 on a simulated neutron-star binary, 10.5 on a simulated low-mass black-hole binary |
 | A1f | Tuned result: 3 seeds, R-hat below 1.01, under 5 mbit against reference | reported with calls and rate | in progress | run P: under 2.3 mbit on 3 seeds, R-hat 1.011 to 1.022, 2.0e7 calls, 135 s; R-hat gate missed narrowly |
 | A2 | Rerun the tuned sampler in the S2 coordinates | fewer calls at equal accuracy | not started | |
 | A3 | Baselines to beat: differential-evolution ensemble and nested sampling; tempered sequential Monte Carlo as the one alternative engine | head-to-head on total time, after A1f | not started | |
@@ -260,4 +261,32 @@ jaxpe numbers are from one A40 in double precision.
   and 5 steps per loop the time is the same (9.5 s) but R-hat is 1.9 in both
   mixed-precision runs (1.08 in double precision); the cause is not yet identified, so
   that setting is not recommended.
+- **2026-12-22.** User direction: do not tune on the high-mass binary alone; test settings
+  on a low-mass system in parallel, preferably one with `gwsl` paper results. The `gwsl`
+  ladder has GW170817 with IMRPhenomD_NRTidalv2 (three detectors, 128 s, 23 to 2048 Hz, sky
+  fixed, 10 sampled parameters; reference rung 884 s, fastest rung 1.36 s on an RTX 4500
+  Ada). jaxpe had no tidal model, so `IMRPhenomD_NRTidalv2` was added (ported from ripple,
+  MIT). Against LALSimulation over 8 random systems: one minus overlap below 1e-8,
+  amplitude within 1e-6, identical taper cut-off; phase residual about 5e-4 rad, the level
+  of the existing IMRPhenomD, with one case at 2.8e-3 rad not yet explained.
+- **2026-12-22.** While the GW170817 data were fetched, two simulated events in Gaussian
+  noise from the GW150914 spectra (SNR 20, reference point = injected truth, so not
+  data-derived; comparison against a long run of the same sampler, whose own seed-to-seed
+  difference is 2.0 to 2.5 mbit). Run Q settings, mixed precision:
+  neutron-star binary (256 s, 224,257 frequencies, 62 bins): 9.1 s, 1.8 mbit, R-hat 1.09,
+  efficiency to the dense likelihood 99.94%. Low-mass black-hole binary (chirp mass 8.9,
+  8 s): 10.5 mbit, R-hat 1.25 with one stray chain; 35 loops are not enough there.
+  50 loops: 3.6 mbit (17 s); 70 loops: 2.6 mbit (26 s); wider start (inflate 3): 6.2 mbit;
+  20 training loops instead of 10: 5.5 mbit; 20 leapfrog steps with half the HMC steps:
+  16.7 mbit. So the loop count that suffices depends on the signal, and a fixed count
+  tuned on GW150914 does not transfer; a convergence-based stopping rule is needed (new
+  task A1g).
+- **2026-12-22.** Stray chains. The R-hat of 1.9 with 4,000 chains on GW150914 was one
+  chain sitting at the distance prior edge (9,999 Mpc, ln L 25 against 290) for the whole
+  run; the same kind of chain appears about once per 1,000 on the low-mass black-hole
+  event. Neither HMC nor the flow jumps bring such a chain back. Added the opt-in
+  `GlobalLocalConfig.reseed_below`, which moves such chains onto other chains during
+  adaptation only; not yet measured in a run. Also found: a reference point with a spin of
+  exactly zero makes the Hessian of the aligned-spin prior infinite, so `laplace_init`
+  fails there.
 

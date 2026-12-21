@@ -130,6 +130,16 @@ class GlobalLocalConfig:
     use_global : bool
         If True, executes global flow-based proposals. If False, the sampler acts
         as a purely local MCMC sampler (flow is still trained if not disabled).
+    reseed_below : float | None
+        If set, after the local block of every adapting loop (warm-up and training, never
+        production) any chain whose log-posterior is more than ``reseed_below`` under the
+        median over chains, or not finite, is moved to the state of a randomly chosen
+        chain that is not. This recovers chains thrown far from the posterior early in
+        adaptation, which neither the local kernel nor the flow jumps bring back
+        (measured: about one chain in 1,000 to 4,000, 100 to 250 below the median, enough
+        to put R-hat near 1.9). It also removes chains from any secondary mode that far
+        below, so choose a value well above the spread within the main mode (of order
+        the number of dimensions); 30 to 50 is a reasonable start. Default None (off).
     checkpoint_every_n_training : int
         Frequency (in loops) to save the sampler state to disk during the training phase.
     checkpoint_every_n_production : int
@@ -161,6 +171,7 @@ class GlobalLocalConfig:
     adapt_step_every: int | None = None  # None: one step-size update per adapting loop
     target_acceptance: float | None = None  # default looked up per kernel type
     use_global: bool = True
+    reseed_below: float | None = None  # see docstring; None: never move a chain
     # checkpointing
     checkpoint_every_n_training: int = 1
     checkpoint_every_n_production: int = 50
@@ -247,6 +258,7 @@ class SamplerResults:
     flow_losses: list
     flow: object
     kernel: object
+    n_reseeded: int = 0  # chains moved by ``reseed_below`` in this process
 
     def flat(self):
         return self.samples.reshape(-1, self.samples.shape[-1])
@@ -364,6 +376,22 @@ def ball_around_truth_init(
     top = jnp.argsort(logps)[-n_top:]
     pick = jax.random.choice(key_pick, top, (n_chains,), replace=False)
     return y[pick]
+
+
+def _reseed_strays(key, x, log_prob, below: float):
+    """Move chains far under the median log-posterior onto randomly chosen other chains.
+
+    Returns ``(x, log_prob, n_moved)``. Used only while adapting; see
+    ``GlobalLocalConfig.reseed_below``.
+    """
+    lp = np.asarray(log_prob)
+    ok = np.isfinite(lp) & (lp >= np.nanmedian(lp) - below)
+    n_bad = int((~ok).sum())
+    if n_bad == 0 or n_bad == lp.size:
+        return x, log_prob, 0
+    src = np.asarray(jax.random.choice(key, np.flatnonzero(ok), (n_bad,)))
+    bad = np.flatnonzero(~ok)
+    return x.at[bad].set(x[src]), log_prob.at[bad].set(log_prob[src]), n_bad
 
 
 # Proposals evaluated per batched call in _global_block (bounds memory at large n_chains).
@@ -485,6 +513,7 @@ class Sampler:
         )
         kernel = self.kernel
         target = self._target_acceptance()
+        n_reseeded = 0
 
         buffer = None
         local_acc, global_acc, flow_losses = [], [], []
@@ -586,6 +615,11 @@ class Sampler:
                     xs = jnp.concatenate(seg_xs)
                     local_acc_loop = float(np.mean(seg_acc))
                 x0, logp0 = states.x, states.log_prob
+                if cfg.reseed_below is not None:
+                    x0, logp0, n_moved = _reseed_strays(
+                        jax.random.fold_in(k_loc, 7), x0, logp0, cfg.reseed_below
+                    )
+                    n_reseeded += n_moved
                 local_acc.append(
                     acc if cfg.adapt_step_every is None or not step_adapts else local_acc_loop
                 )
@@ -680,6 +714,7 @@ class Sampler:
             local_acceptance=local_acc,
             global_acceptance=global_acc,
             flow_losses=flow_losses,
+            n_reseeded=n_reseeded,
             flow=flow,
             kernel=kernel,
         )

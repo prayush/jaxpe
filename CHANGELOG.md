@@ -34,6 +34,13 @@ Versions are derived from git tags by `setuptools-scm`.
 
 ### Added
 
+- **`IMRPhenomD_NRTidalv2`** (`jaxpe.gw`): IMRPhenomD with the NRTidalv2 tidal phase and
+  amplitude, spin-induced quadrupole and octupole terms from universal relations, and the
+  Planck taper at merger. Extra parameters `lambda_1`, `lambda_2`. Ported from ripple and
+  tested against LALSimulation.
+- **`GlobalLocalConfig.reseed_below`**: during adaptation only, chains whose log-posterior
+  is far under the median are moved onto other chains. Off by default.
+
 - **Single-precision flow**: `make_flow(dtype="float32")` and
   `GlobalLocalConfig.flow_dtype`. The flow's parameters and arithmetic are single
   precision; samples, densities and whitening constants seen by the sampler keep the

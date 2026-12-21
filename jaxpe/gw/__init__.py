@@ -51,6 +51,7 @@ from .transforms import (
 from .psd import LALSIM_PSDS, aligo_zdhp_psd, lalsim_psd, psd_from_file, welch_psd
 from .cbc_models import (
     IMRPhenomD,
+    IMRPhenomD_NRTidalv2,
     ESIGMAInspiral,
     NRSur7dq4,
     WaveformModel,
@@ -111,6 +112,7 @@ __all__ = [
     "spin_weighted_ylm",
     "ESIGMAInspiral",
     "IMRPhenomD",
+    "IMRPhenomD_NRTidalv2",
     "IMRPhenomT",
     "IMRPhenomTHM",
     "NRSur7dq4",

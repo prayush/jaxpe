@@ -811,3 +811,52 @@ def test_imrphenomd_follows_single_precision_inputs():
         assert h[jnp.float64].dtype == jnp.complex128
         ratio = np.asarray(h[jnp.float32], np.complex128) / np.asarray(h[jnp.float64])
         assert np.abs(ratio - 1.0).max() < 2e-2  # measured 1e-3 typical, 9e-3 worst
+
+
+def test_imrphenomd_nrtidalv2_matches_lalsimulation():
+    """Overlap with LALSimulation's IMRPhenomD_NRTidalv2, and the binary-black-hole limit."""
+    lal = pytest.importorskip("lal")
+    ls = pytest.importorskip("lalsimulation")
+    import jax
+    from jaxpe.gw import IMRPhenomD, IMRPhenomD_NRTidalv2
+
+    if not jax.config.jax_enable_x64:
+        pytest.skip("comparison needs double precision")
+    m1, m2, c1, c2, l1, l2, dist, iota = 1.54, 1.16, -0.01, -0.03, 787.0, 2251.0, 40.0, 0.7
+    f_min, df, f_max = 23.0, 1.0 / 16, 2048.0
+    ld = lal.CreateDict()
+    ls.SimInspiralWaveformParamsInsertTidalLambda1(ld, l1)
+    ls.SimInspiralWaveformParamsInsertTidalLambda2(ld, l2)
+    hp, _ = ls.SimInspiralChooseFDWaveform(
+        m1 * lal.MSUN_SI, m2 * lal.MSUN_SI, 0, 0, c1, 0, 0, c2, dist * 1e6 * lal.PC_SI, iota,
+        0.0, 0, 0, 0, df, f_min, f_max, f_min, ld,
+        ls.GetApproximantFromString("IMRPhenomD_NRTidalv2"),
+    )
+    f = np.arange(hp.data.length) * df
+    sel = (f >= f_min) & (f <= f_max)
+    p = dict(chirp_mass=(m1 * m2) ** 0.6 / (m1 + m2) ** 0.2, mass_ratio=m2 / m1, spin1z=c1,
+             spin2z=c2, luminosity_distance=dist, geocent_time=0.0, phase=0.0, inclination=iota)
+    p = {k: jnp.asarray(v) for k, v in p.items()}
+    tides = dict(lambda_1=jnp.asarray(l1), lambda_2=jnp.asarray(l2))
+    a = np.asarray(IMRPhenomD_NRTidalv2(f_ref=f_min)({**p, **tides}, jnp.asarray(f[sel]))[0])
+    b = hp.data.data[sel]
+    # same support (the Planck taper ends at the same frequency), same amplitude
+    assert f[sel][np.abs(a) > 0][-1] == f[sel][np.abs(b) > 0][-1]
+    nz = np.abs(b) > 1e-3 * np.abs(b).max()
+    np.testing.assert_allclose(np.abs(a[nz]), np.abs(b[nz]), rtol=1e-5)
+    # phase up to the constant time and phase offsets the two codes are free to differ by
+    dphi = np.unwrap(np.angle(a[nz] / b[nz]))
+    resid = dphi - np.polyval(np.polyfit(f[sel][nz], dphi, 1, w=np.abs(b[nz])), f[sel][nz])
+    assert np.abs(resid).max() < 5e-3  # measured 6e-4, the level of IMRPhenomD itself
+    # Zero tidal deformability and no taper is IMRPhenomD, up to the octupole universal
+    # relation, which LALSimulation's fit leaves at 1.0031 (not 1) for a black hole: a
+    # spin-cubed 3.5PN term of order 1e-7 rad at these spins.
+    zero = dict(lambda_1=jnp.zeros(()), lambda_2=jnp.zeros(()))
+    bbh = np.asarray(IMRPhenomD(f_ref=f_min)(p, jnp.asarray(f[sel]))[0])
+    bns0 = np.asarray(IMRPhenomD_NRTidalv2(f_ref=f_min, taper=False)({**p, **zero}, jnp.asarray(f[sel]))[0])
+    np.testing.assert_allclose(bns0, bbh, rtol=1e-6, atol=0)
+    # gradient with respect to the tidal deformability is finite at zero
+    g = jax.grad(lambda lam: jnp.sum(jnp.abs(
+        IMRPhenomD_NRTidalv2(f_ref=f_min)({**p, "lambda_1": lam, "lambda_2": tides["lambda_2"]},
+                                           jnp.asarray(f[sel][::64]))[0]) * 1e22))(jnp.zeros(()))
+    assert np.isfinite(float(g))
