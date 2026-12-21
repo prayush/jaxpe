@@ -1,0 +1,179 @@
+---
+layout: default
+title: Plan — Fast Bayesian PE and the GPry route
+nav_order: 0
+parent: Ongoing
+---
+
+# Plan: fast Bayesian PE in jaxpe, shared with the GPry route
+
+*Last updated: 2026-12-21. This file is the source of truth for the plan and its progress.
+The status page shown in Claude is generated from it; edit the tables here, not the page.
+Status values: `done`, `in progress`, `next`, `not started`, `blocked`.*
+
+## Goal
+
+Make stochastic-sampling Bayesian parameter estimation fast enough for third-generation
+event rates, as an auditable alternative to amortised neural posterior estimation.
+The yardstick is Alvey et al., "What's the speed limit for classical gravitational wave
+inference?" (arXiv:2612.28780) and its code `gwsl`: GW150914 with IMRPhenomD in 0.49 s on
+one GPU. Total time is written as $$T = N_L / R$$, the number of likelihood calls over the
+call rate, and every result below reports both factors.
+
+Two tracks share one core. Track A makes cheap-model PE fast by direct sampling. Track B
+reuses the same pieces inside the GPry surrogate loop for expensive waveform models
+([design note](gpry_fusion_design.md)). Track A's output, a cheap-model posterior in
+seconds to minutes, is Track B's starting point.
+
+## Decisions
+
+- **2026-12-21.** Work happens on the fork `prayush/jaxpe` (remote `self`).
+- **2026-12-21.** HMC plus flow is tuned thoroughly first, with the aim of beating
+  differential evolution. No sampler replaces it as the default before the tuned numbers exist.
+- **2026-12-21.** `gwsl` has no licence file, so its ideas are reimplemented and its code is
+  not copied.
+
+## Measured so far
+
+All on GW150914, IMRPhenomD, 12 parameters, phase marginalised, one seed unless stated.
+jaxpe numbers are from one A40 in double precision.
+
+| Quantity | jaxpe | gwsl | Note |
+|---|---|---|---|
+| Likelihood parity | max error 1e-3 in ln L over 40 points | reference | segment-relative times required |
+| Dense run, 100 chains | 666 s with compile, R-hat 1.23, 5.4 mbit | 0.49 s (RTX 4500 Ada, published) | 5.6e6 gradient calls |
+| Same problem on 16 CPU cores | not run | 1.7 s (run here) | ln Z 261.3 |
+| Relative binning, 1,000 chains | 75 s compile-free, R-hat 1.66, 40 mbit | — | not converged; mixing is the limit |
+| Relative binning, 1,000 chains, 50 short adapting loops (run A) | 235 s with compile, 2.5 mbit, R-hat 1.18 (declination; others at most 1.05) | — | 2.0e7 gradient calls; HMC acceptance 0.66, flow jumps 30% |
+| Run C: as run A plus 40 flow epochs and 30 leapfrog steps | 462 s with compile, 2.6 mbit, R-hat 1.010 | — | 6.0e7 gradient calls; smallest effective sample size 107,000 |
+| Shortened runs E to H: 20 to 35 loops, 1,000 to 3,000 chains | 34 to 56 s compile-free, 68 to 274 mbit, R-hat 1.9 to 3.9 | — | not converged: burn-in from prior draws is unfinished |
+| Hessian mass matrix and start at the fiducial point, 12 to 35 loops (runs I to K) | 23 to 61 s compile-free; masses within 3.5 mbit, right ascension 82 to 157 mbit | — | sky ring not explored from a tight start |
+| Detector-frame sky, prior-draw start, 100 loops (run O) | 140 s compile-free, 2.6 mbit, R-hat 1.04 | — | 2.0e7 gradient calls; validates the coordinate map |
+| Detector-frame sky plus Hessian start, 35 loops (run L) | 57 s compile-free, 8.7 mbit (individual spins; all others under 4), R-hat 1.09 | — | 7.0e6 gradient calls |
+| Same, 20 loops (run M) | 34 s compile-free, 11.3 mbit | — | 4.0e6 gradient calls |
+| Direct aligned spins (10-D), detector-frame sky, prior-draw start, 100 loops (run P) | 135 s compile-free, 2.3 mbit, R-hat 1.011 | — | 2.0e7 gradient calls; flow jumps accept 52% |
+| Same coordinates plus Hessian start, 35 loops (run Q) | 55 s compile-free, 5.0 mbit, R-hat 1.09 | — | 7.0e6 gradient calls, about the reference code's call count |
+| Run Q time split (35 loops, 55 s) | HMC about 38 s, flow training about 13 s, flow jumps about 4 s | — | from runs with parts switched off; HMC alone runs at 1.8e5 gradients per s |
+| Run Q without flow jumps | 32.7 mbit, R-hat 4.1 | — | the flow jumps are needed at this budget |
+| Runs P and Q over 3 seeds | P: 2.0 to 2.3 mbit, R-hat 1.011 to 1.022; Q: 3.3 to 5.0 mbit, R-hat 1.07 to 1.09 | seed pairs differ by about 3 mbit | jaxpe seed pairs differ by 0.5 mbit (P) and 1.4 mbit (Q) |
+| Gradient rate, dense | 1.8e4 per s at batch 1e4 | — | 3,505 frequencies |
+| Gradient rate, relative binning | 7.3e5 per s at batch 1e4 | — | 61 bins |
+| Value rate, relative binning | 1.9e6 per s at batch 1e5 | above 1e7 per s (estimate) | estimate from 7.4e6 calls in 0.49 s |
+| Relative-binning error | mean +0.02, std 0.03 in ln L | — | reweight to dense keeps 99.9% |
+| Flow jump acceptance | about 1% | — | flow undertrained |
+
+## Shared core
+
+| ID | Task | Gate | Status | Evidence |
+|---|---|---|---|---|
+| S1 | Reference waveform found from the data, then exact reweighting to the dense likelihood | no injected truth used anywhere | not started | truth-centred today: `cli.py:626`, `cli.py:728` |
+| S2 | Decorrelating coordinates as a bijector layer: ln chirp mass, ln q, chi_eff, scaled distance, detector-frame sky, linear-free time | fewer calls at equal accuracy | in progress | detector-frame sky and arrival time: right ascension error 82 to 2.3 mbit at 35 loops; direct aligned spins bring the worst parameter from 8.7 to 5.0 mbit (run Q). Both live only in the benchmark driver so far |
+| S3 | Mode-by-mode relative binning and analytic phase marginalisation over cached modes | error below 0.1 in ln L against dense | not started | 22-mode version works in the benchmark driver |
+| S4 | Mixed precision: single for binned sums, double for summary data | posterior unchanged within seed noise | not started | |
+| S5 | Benchmark harness in the repo reporting calls, rate and divergence from a reference | one command reproduces the table above | in progress | lives outside the repo in `gwsl-baseline/h2h` |
+| S6 | Validation ladder: Gaussian-noise injections with PP tests, real events against LVK samples | PP uniform; divergence at the seed-noise floor | not started | campaign runs are zero-noise |
+
+## Track A: direct sampling for cheap models
+
+| ID | Task | Gate | Status | Evidence |
+|---|---|---|---|---|
+| A0 | Head-to-head baseline against `gwsl` on an identical problem | parity of likelihood, priors and data | done | table above |
+| A1a | Adaptation schedule: many short adapting loops; separate step-size and scale updates | acceptance at target; R-hat below 1.01 | done | 50 loops of 20 local steps: acceptance 0.66 at target; declination R-hat cured by the S2 sky coordinates |
+| A1b | Flow training: epochs, schedule, buffer, architecture | jump acceptance above 10% | in progress | 45 to 52% in the new coordinates; removing jumps degrades 5.0 to 32.7 mbit; training costs about a quarter of loop time |
+| A1c | Trajectory length and acceptance target | fewest gradient calls per effective sample | in progress | runs A to D all give about 500 gradients per effective sample; sweep 2 shrinks the budget |
+| A1d | Dense mass matrix from the reference waveform's Fisher matrix | adaptation phase shortened | in progress | fixes intrinsic burn-in (chirp mass within 3.5 mbit in 12 loops) but not the sky ring |
+| A1e | Ensemble-adapted HMC (ChEES or MEADS style) | better than A1c at 1,000+ chains | not started | |
+| A1f | Tuned result: 3 seeds, R-hat below 1.01, under 5 mbit against reference | reported with calls and rate | in progress | run P: under 2.3 mbit on 3 seeds, R-hat 1.011 to 1.022, 2.0e7 calls, 135 s; R-hat gate missed narrowly |
+| A2 | Rerun the tuned sampler in the S2 coordinates | fewer calls at equal accuracy | not started | |
+| A3 | Baselines to beat: differential-evolution ensemble and nested sampling; tempered sequential Monte Carlo as the one alternative engine | head-to-head on total time, after A1f | not started | |
+| A4 | Reference found from data (S1) feeding relative binning and initialisation | no truth input | not started | |
+| A5 | Single precision and fusing waveform with likelihood inside JAX; decide on custom kernels only from the measured rate | rate measured against batch size | not started | |
+| A6 | Higher modes, precession, then long 3G signals with full extrinsics | ladder S6 passes per rung | not started | |
+
+## Track B: GPry for expensive models
+
+| ID | Task | Gate | Status | Evidence |
+|---|---|---|---|---|
+| B0 | Profile one marginal-likelihood call: waveform, extrinsic integral, overhead | split measured for ESIGMA and one EOB model | next | about 20 s per call in the campaign; split unknown |
+| B1 | Large-batch GPU extrinsic integral over binned cached modes; stop accepting low effective sample size | noise below 0.1 in ln L | not started | uses S2, S3, S4 |
+| B2 | Bounds and initial design from the Track A cheap-model posterior | no truth-centred bounds | not started | uses S1, A4 |
+| B3 | GP in decorrelated coordinates with the cheap-model marginal likelihood as mean | fewer expensive calls to converge | not started | design note Phase 2 |
+| B4 | Batched GPU acquisition sampler in `jax_acquisition.py` | design note Gate G2.5: at least 2 times faster, same proposals | not started | acquisition is 70 to 77% of loop time |
+| B5 | No-GP shortcut: reweight the cheap posterior to the expensive model; GP only when effective sample size is poor | decision rule on effective sample size | not started | |
+| B6 | Batch acquisition sized to the number of parallel waveform workers | wall time scales with workers | not started | |
+
+## Order of work
+
+1. A1 (tuning) and B0 (profiling), in parallel.
+2. S5, then S2 and S3.
+3. A1f tuned result, then A2 and A3.
+4. S1 and A4, then B2 and B5.
+5. S4, A5 and B1, then A6 and the production expensive-model case.
+
+## Risks
+
+- JAX may cap the call rate well below compiled kernels; the paper reports 64 times for
+  one waveform. A5 measures this before any kernel work.
+- GP difficulty grows with dimension: precessing spins make the intrinsic space 8-D, where
+  B5 may matter more than the GP.
+- Relative binning for eccentric or strongly precessing signals against a quasi-circular
+  reference is untested here.
+- Frequency-domain models take absolute GPS time into the waveform phase; on real data the
+  parity test only passed with segment-relative times. `likelihood_from_strain` is unchecked.
+
+## Log
+
+- **2026-12-21.** Baseline built: `gwsl` run on CPU here, likelihood parity established,
+  jaxpe run on the identical problem (A0).
+- **2026-12-21.** Rate measured against batch size; relative binning with 1,000 chains is
+  fast but unconverged. Cause read from the code: step size gets one bounded update per
+  loop while the scale changes under it, and the flow gets about 2,000 optimiser steps in total.
+- **2026-12-21.** Tuning sweep started (A1a to A1c): relative binning, 1,000 chains, four
+  configurations changed one at a time.
+- **2026-12-21.** Run A (adaptation schedule only): 50 adapting loops of 20 local steps bring HMC
+  acceptance to 0.66 and flow-jump acceptance from about 1% to 30%. The posterior matches the
+  reference within 2.5 mbit, at the seed-noise floor. Declination R-hat is 1.18, cause not yet
+  identified. Call count is 2.0e7 gradients, about 3 times the reference code's value-only count.
+- **2026-12-21.** Sweep 1 complete (runs A to D, one seed each). All four match the reference
+  within 2.5 to 2.9 mbit. Efficiency is the same across them, about 500 gradient calls per
+  effective sample in the worst parameter, so flow epochs, trajectory length and acceptance
+  target are second-order here. Run C is the first converged jaxpe result (R-hat 1.010), but it
+  produces 107,000 effective samples, far more than needed. Sweep 2 started: fewer loops and
+  chains, to find the smallest budget that still converges.
+- **2026-12-21.** Sweep 2 complete (runs E to H): every shortened budget fails. With 20 to 35
+  loops the step size is still near 0.006 against 0.03 in converged runs, and flow jumps
+  accept below 1%. Burn-in from best-of-prior draws needs roughly 10,000 gradient calls per
+  chain, so about 1e7 calls at 1,000 chains is the floor for this start. Sweep 3 started:
+  dense mass matrix from the Hessian at the fiducial point, chains started there (A1d).
+- **2026-12-21.** Sweep 3 complete (runs I to K). The Hessian at the fiducial point has four
+  near-flat or negative directions out of twelve. Starting there with a dense mass matrix makes
+  chirp mass correct within 3.5 mbit in as few as 12 loops, but right ascension is off by 82 to
+  157 mbit: chains do not spread along the two-detector sky ring. Sweep 4 started: sky sampled
+  in the detector-pair frame (zenith about the baseline, azimuth along the ring) with arrival
+  time at the first detector, a first piece of S2.
+- **2026-12-21.** Sweep 4 complete (runs L to O). Sampling the sky in the detector-pair frame
+  removes the sky-ring problem: with the Hessian start and 35 loops, right ascension goes from
+  82 to 2.3 mbit and the worst parameter is now the individual spins at 8.7 mbit. From prior
+  draws at 100 loops the result matches the reference at 2.6 mbit with R-hat 1.04, against 1.18
+  before, which also validates the map. Measured sampler throughput is about 1.2e5 gradients
+  per second, under half the 3.1e5 the likelihood alone reaches at this batch size, so loop
+  overhead (flow training, jump proposals) now costs more than the likelihood. Sweep 5
+  started: aligned spins sampled directly with their induced prior, 10 dimensions.
+- **2026-12-21.** Sweep 5 complete (runs P to S). Sampling the aligned spins directly with
+  their induced prior gives the best results so far: 2.3 mbit and R-hat 1.011 at 100 loops,
+  and 5.0 mbit at 35 loops with the Hessian start (7.0e6 gradient calls, 55 s compile-free).
+  Call count now matches the reference code's; the remaining gap of about 100 times is rate
+  and loop overhead. Sweep 6 started: the 35-loop run with flow jumps and flow training
+  switched off in turn, to locate the overhead.
+- **2026-12-21.** Sweep 6 complete (runs T to W). Of run Q's 55 s, HMC takes about 38 s, flow
+  training about 13 s and flow jumps about 4 s. Without jumps the same budget gives 32.7 mbit
+  and R-hat 4.1, so the flow is doing real work. One training epoch per loop saves about 7 s
+  at 5.5 mbit. HMC is the main cost, at 1.8e5 gradients per second against 3.1e5 for the
+  bare likelihood; the kernel also evaluates the log-posterior once more per step than it
+  needs to. Sweep 7 started: seeds 2 and 3 for runs P and Q (A1f).
+- **2026-12-21.** Sweep 7 complete: runs P and Q repeated on seeds 2 and 3. Both are
+  reproducible. P (prior start, 100 loops) agrees with the reference at 2.0 to 2.3 mbit with
+  R-hat 1.011 to 1.022; Q (Hessian start, 35 loops) at 3.3 to 5.0 mbit with R-hat 1.07 to
+  1.09. Two jaxpe seeds differ from each other by 0.5 mbit (P) and 1.4 mbit (Q), less than
+  the reference code's own seed-to-seed difference of about 3 mbit, so the comparison is now
+  limited by the reference samples.

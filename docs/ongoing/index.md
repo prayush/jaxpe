@@ -27,6 +27,8 @@ present behaviour, the API Reference is authoritative.
 
 ## Designs and status
 
+- [Plan — Fast Bayesian PE and the GPry route]({{ site.baseurl }}/docs/ongoing/fast_pe_plan.html):
+  the working plan and its task-by-task progress, built on the `gwsl` speed-limit paper.
 - [Design — Fusing GPry into jaxpe]({{ site.baseurl }}/docs/ongoing/gpry_fusion_design.html):
   active-learning surrogate PE for expensive EOB waveforms; the design behind
   [`jaxpe.surrogate`]({{ site.baseurl }}/docs/api/surrogate.html).
