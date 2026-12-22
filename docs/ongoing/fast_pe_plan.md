@@ -97,7 +97,7 @@ times so far do not.
 | ID | Task | Gate | Status | Evidence |
 |---|---|---|---|---|
 | S1 | Reference waveform found from the data, then exact reweighting to the dense likelihood | no injected truth used anywhere | not started | truth-centred today: `cli.py:626`, `cli.py:728` |
-| S2 | Decorrelating coordinates as a bijector layer: ln chirp mass, ln q, chi_eff, scaled distance, detector-frame sky, linear-free time | fewer calls at equal accuracy | in progress | detector-frame sky and arrival time: right ascension error 82 to 2.3 mbit at 35 loops; direct aligned spins bring the worst parameter from 8.7 to 5.0 mbit (run Q). Sky frame and `AlignedSpin` are now in jaxpe with tests (`jaxpe/gw/transforms.py`, `jaxpe/core/priors.py`); mass, distance and linear-free time coordinates remain |
+| S2 | Decorrelating coordinates as a bijector layer: ln chirp mass, ln q or signed mass difference, chi_eff, scaled distance, detector-frame sky, linear-free time | fewer calls at equal accuracy | in progress | detector-frame sky and arrival time: right ascension error 82 to 2.3 mbit at 35 loops; direct aligned spins bring the worst parameter from 8.7 to 5.0 mbit (run Q). Sky frame and `AlignedSpin` are now in jaxpe with tests (`jaxpe/gw/transforms.py`, `jaxpe/core/priors.py`); mass, distance and linear-free time coordinates remain |
 | S3 | Mode-by-mode relative binning and analytic phase marginalisation over cached modes | error below 0.1 in ln L against dense | not started | 22-mode version works in the benchmark driver |
 | S4 | Mixed precision: single for binned sums, double for summary data | posterior unchanged within seed noise | in progress | works in the benchmark driver: 0.006 in ln L against double, gradient rate 4 to 6 times higher; not yet in the library likelihood classes |
 | S5 | Benchmark harness in the repo reporting calls, rate and divergence from a reference | one command reproduces the table above | in progress | lives outside the repo in `gwsl-baseline/h2h` |
@@ -321,4 +321,26 @@ times so far do not.
   neutron-star ladder against jaxpe" added. Not yet done: likelihood parity at the
   published samples and the first sampler run; both wait on the cluster, where the two GPUs
   and the CPU partition are taken by other jobs of the same account.
+- **2026-12-23.** GW170817 against `gwsl` (all sampler runs on 16 CPU cores, double precision,
+  because both GPUs were busy; no timings). Likelihood parity at 256 published posterior
+  samples: jaxpe dense minus `gwsl` stored ln L mean +0.0001, std 0.0016; log prior equal to
+  rounding. Relative binning with 63 bins against dense on the run's own samples: std 0.07 to
+  0.08 in ln L, efficiency 99.5 to 99.6% (`gwsl` uses 564 bins). `gwsl` seed 1 against seed 2:
+  up to 7.6 mbit.
+  Run Q settings (35 loops): every parameter within 14 mbit except mass ratio at 84 mbit;
+  50 loops: 46 mbit. Cause: the posterior has finite density at q = 1 (`gwsl` 95% point 0.986,
+  ours 0.937); the interval map sends q = 1 to infinity and the Hessian mass matrix, aligned
+  with the degeneracy at the reference point, makes that direction stiff, so chains do not
+  reach q above 0.95.
+  Trial fix in the driver (`--signed-q`): sample delta = (m_a - m_b)/(m_a + m_b) with fixed
+  body labels, so equal mass is an interior point; for delta below zero the spins and tidal
+  parameters are swapped. GW170817: 16.8 mbit at 35 loops, 7.1 mbit at 50 loops (R-hat 1.06),
+  the `gwsl` seed-noise level. GW150914: no change (7.6 against 7.5 mbit, one seed each).
+  Simulated low-mass black-hole binary (q about 0.63, away from 1): worse at 35 loops
+  (31.7 against 14.9 mbit), as expected since the folded space then has two mirror modes.
+  So the coordinate helps when the posterior reaches equal mass and hurts when it does not;
+  not a default yet.
+- **2026-12-23.** Flow training: steps grouped 16 per compiled call (`lax.scan`), losses
+  identical to one call per step. Not measurable on CPU (arithmetic dominates there);
+  kept out of the branch until timed on the GPU.
 
