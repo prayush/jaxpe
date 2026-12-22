@@ -56,7 +56,7 @@ jaxpe numbers are from one A40 in double precision.
 | Same, 20 loops (run M) | 34 s compile-free, 11.3 mbit | — | 4.0e6 gradient calls |
 | Direct aligned spins (10-D), detector-frame sky, prior-draw start, 100 loops (run P) | 135 s compile-free, 2.3 mbit, R-hat 1.011 | — | 2.0e7 gradient calls; flow jumps accept 52% |
 | Same coordinates plus Hessian start, 35 loops (run Q) | 55 s compile-free, 5.0 mbit, R-hat 1.09 | — | 7.0e6 gradient calls, about the reference code's call count |
-| Run Q time split (35 loops, 55 s) | HMC about 38 s, flow training about 13 s, flow jumps about 4 s | — | from runs with parts switched off; HMC alone runs at 1.8e5 gradients per s |
+| Run Q time split (35 loops, profiled per block) | before the rate work 53.5 s: HMC 20.5, flow fits 23.2, flow jumps 9.0 (the last two mostly recompilation); after it 9.6 s: HMC 3.4, flow fits 5.2, jumps 0.3, other 0.9 | — | the earlier estimate of 38/13/4 s from switching parts off was wrong |
 | Run Q without flow jumps | 32.7 mbit, R-hat 4.1 | — | the flow jumps are needed at this budget |
 | Runs P and Q over 3 seeds | P: 2.0 to 2.3 mbit, R-hat 1.011 to 1.022; Q: 3.3 to 5.0 mbit, R-hat 1.07 to 1.09 | seed pairs differ by about 3 mbit | jaxpe seed pairs differ by 0.5 mbit (P) and 1.4 mbit (Q) |
 | Long loops with per-segment step-size updates (runs X, Z) against per-loop control (Y), 10 adapting loops of 100 | 8.8 and 18.3 mbit against 17.4 mbit; R-hat 1.21 to 1.24 | — | same 2.0e7 calls as run P (2.3 mbit); step-size update frequency alone does not explain run P |
@@ -66,6 +66,31 @@ jaxpe numbers are from one A40 in double precision.
 | Value rate, relative binning | 1.9e6 per s at batch 1e5 | above 1e7 per s (estimate) | estimate from 7.4e6 calls in 0.49 s |
 | Relative-binning error | mean +0.02, std 0.03 in ln L | — | reweight to dense keeps 99.9% |
 | Flow jump acceptance | about 1% | — | flow undertrained |
+| Run Q after the rate work: mixed-precision likelihood, single-precision flow, no recompilation (3 seeds) | 9.6 to 9.9 s compile-free, 3.3 to 3.8 mbit, R-hat 1.07 to 1.08 | 0.49 s | fresh process still compiles for about 60 s |
+| Gradient rate, relative binning, mixed precision | 1.3e6 per s at batch 1e3, 4.3e6 at 1e4 | — | ln L differs from double by 0.006 (std) |
+| Simulated neutron-star binary (two detectors, 256 s, SNR 20), run Q settings, mixed precision | 9.1 s, 1.8 mbit against a long run, R-hat 1.09 | — | reference point is the injected truth; 62 bins |
+| Simulated low-mass black-hole binary (chirp mass 8.9, 8 s, SNR 20), run Q settings | 10.5 to 12.8 mbit, R-hat 1.25 to 1.49; 50 loops: 3.6 mbit in 17 s | — | the GW150914 loop count does not transfer |
+
+## The `gwsl` neutron-star ladder against jaxpe
+
+GW170817, IMRPhenomD_NRTidalv2, three detectors, 128 s, 23 to 2048 Hz, sky fixed, 10 sampled
+parameters, phase marginalised. `gwsl` times are its published medians on an RTX 4500 Ada.
+
+| `gwsl` rung | Time | What the rung adds | In jaxpe |
+|---|---|---|---|
+| 2 | 14.7 min | relative binning (564 bins) around a reference found from the data by a search and refits | binning yes; reference is given, not found (S1) |
+| 3 | 63 s | binned likelihood in single precision | yes, in the benchmark driver only (S4) |
+| 4 | 77 s | coordinates: ln q, effective spin, response-scaled distance, linear-free time | no; Hessian mass matrix and flow instead (S2) |
+| 5, 6 | 5.1 s, 4.8 s | differential-evolution nested sampler compiled as one loop; then in single precision | no (decision: tune HMC + flow first); outer loop is Python |
+| 7 | 12.0 s | calibration marginalisation (a cost) | no |
+| 8 | 13.3 s | binned likelihood as a compiled kernel | no |
+| 9 | 9.0 s | single-precision search, cheaper early stages | no analogue |
+| 10, 11 | 12.5 s, 7.3 s | latent slice sampler; adaptive number of move blocks | no |
+| 12 | 1.2 s | compiled differential evolution, 2,048 live points, single precision | no |
+
+The two large drops are single precision (rung 2 to 3) and the compiled sampler loop (rung 4 to 5).
+jaxpe has the first. `gwsl` times include finding the reference (about 0.75 s at rung 12); jaxpe
+times so far do not.
 
 ## Shared core
 
@@ -289,4 +314,11 @@ jaxpe numbers are from one A40 in double precision.
   adaptation only; not yet measured in a run. Also found: a reference point with a spin of
   exactly zero makes the Hessian of the aligned-spin prior infinite, so `laplace_init`
   fails there.
+- **2026-12-23.** GW170817 set up for the comparison with `gwsl`: strain and spectra
+  downloaded with its catalogue tool (checksums equal those recorded in the published
+  results), frequency-domain data exported (259,201 frequencies per detector), driver
+  extended for three detectors, fixed sky and tidal parameters. Section "The `gwsl`
+  neutron-star ladder against jaxpe" added. Not yet done: likelihood parity at the
+  published samples and the first sampler run; both wait on the cluster, where the two GPUs
+  and the CPU partition are taken by other jobs of the same account.
 
