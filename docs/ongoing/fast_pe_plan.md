@@ -369,4 +369,10 @@ times so far do not.
   1.13; 5.3 s, 4.3, 1.12. With 4 layers and batch 4,096 the fits cost 2.0 s and 0.9 s and HMC
   (5.1 s, 3.4 s) is the largest share again. Differences in divergence are within seed
   noise; seeds 2 and 3 of the default and the cheapest setting are queued before adopting.
+- **2026-12-24.** Seeds 2 and 3 of the flow-training comparison (worst divergence from `gwsl`
+  over seeds 1, 2, 3). GW170817, 50 loops: default flow 7.3, 10.7, 9.0 mbit in 15.3 s;
+  4 layers with batch 4,096: 8.4, 16.3, 15.4 mbit in 8.5 s. GW150914, 35 loops: default 3.4,
+  4.2, 3.7 mbit in 9.0 s; cheap 4.3, 4.1, 7.8 mbit in 5.4 s. The cheap flow is faster but
+  less accurate at equal loop count, so it is not adopted; the single-seed sweep had hidden
+  this. Open: whether the cheap flow with more loops beats the default at equal time.
 
