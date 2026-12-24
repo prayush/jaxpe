@@ -358,4 +358,15 @@ times so far do not.
   A40 (single precision), identical losses; adopted. Flow fits are now the largest share of
   the neutron-star run (58%); a sweep of flow depth, batch size and epochs on GW170817 and
   GW150914 is queued.
+- **2026-12-24.** GW170817, 100 loops with the signed mass difference (CPU, double): 5.6 mbit
+  at worst, mass ratio 3.3 mbit, R-hat 1.02. The coordinate is therefore unbiased; the
+  mass-ratio residual of the 50-loop runs is unfinished convergence.
+- **2026-12-24.** Flow-training cost, one seed each, mixed precision, A40 (time, worst
+  divergence from `gwsl`, R-hat). GW170817, 50 loops: default flow (8 layers, batch 1,024)
+  15.3 s, 7.3 mbit, 1.06; 4 layers 11.6 s, 7.6, 1.03; batch 4,096 with learning rate 3e-3
+  9.7 s, 7.7, 1.08; 4 epochs 10.7 s, 9.5, 1.06; 4 layers with batch 4,096 8.35 s, 8.4, 1.06.
+  GW150914, 35 loops: 9.0 s, 3.4 mbit, 1.07; 6.9 s, 4.6, 1.10; 6.0 s, 4.5, 1.11; 6.6 s, 3.4,
+  1.13; 5.3 s, 4.3, 1.12. With 4 layers and batch 4,096 the fits cost 2.0 s and 0.9 s and HMC
+  (5.1 s, 3.4 s) is the largest share again. Differences in divergence are within seed
+  noise; seeds 2 and 3 of the default and the cheapest setting are queued before adopting.
 
