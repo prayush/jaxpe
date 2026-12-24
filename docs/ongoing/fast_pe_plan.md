@@ -343,4 +343,19 @@ times so far do not.
 - **2026-12-23.** Flow training: steps grouped 16 per compiled call (`lax.scan`), losses
   identical to one call per step. Not measurable on CPU (arithmetic dominates there);
   kept out of the branch until timed on the GPU.
+- **2026-12-24.** First GW170817 timings on one A40 (1,000 chains, signed mass difference,
+  compile-free second repeat; `gwsl` rung 12 on an RTX 4500 Ada: 1.2 s, rung 3: 63 s).
+  50 loops, mixed precision, single-precision flow: 15.4 s, 8.7 mbit, R-hat 1.05; split HMC
+  5.1 s, flow fits 8.9 s, jumps 0.45 s, other 0.9 s. 35 loops: 9.2 s, 11.5 mbit, R-hat 1.09.
+  50 loops in double precision: 56.7 s, 6.1 mbit (HMC 35 s). Binned against dense on the
+  samples: std 0.08 to 0.09 in ln L, efficiency 99.4 to 99.5% in all three. A fresh process
+  adds about 55 s of compilation.
+  Three CPU seeds of the 50-loop double-precision run: 7.1, 16.4, 11.4 mbit, always in mass
+  ratio and always toward equal mass (median 0.878 to 0.891 against 0.859 and 0.867 for the
+  two `gwsl` seeds). So the result is not yet at the reference's seed noise (7.6 mbit); a
+  100-loop run is in progress to tell slow convergence from a bias of the coordinate.
+- **2026-12-24.** `fit_flow` with 16 steps per compiled call: 2.96 to 2.33 ms per step on the
+  A40 (single precision), identical losses; adopted. Flow fits are now the largest share of
+  the neutron-star run (58%); a sweep of flow depth, batch size and epochs on GW170817 and
+  GW150914 is queued.
 
