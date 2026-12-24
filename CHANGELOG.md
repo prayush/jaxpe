@@ -22,6 +22,9 @@ Versions are derived from git tags by `setuptools-scm`.
 
 ### Changed
 
+- **`fit_flow`** runs 16 Adam steps per compiled call (`lax.scan`) instead of one; losses
+  are identical. Measured on an A40 with a single-precision flow: 2.96 to 2.33 ms per step.
+
 - **The flow jump block** evaluates the proposals of all its steps in batched calls and
   runs only the accept/reject recursion step by step. Same chain for the same key.
 - **`IMRPhenomD`** follows the precision of its inputs: two table lookups no longer

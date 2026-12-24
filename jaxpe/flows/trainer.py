@@ -45,13 +45,8 @@ def _adam(learning_rate: float):
     return optax.adam(learning_rate)
 
 
-@eqx.filter_jit
-def _step(flow_params, flow_static, opt_state, optimizer, loss_sum, batch):
-    """One Adam step on a batch of shape (batch_size, n_dim).
-
-    Compiled per batch shape, not per number of batches, so a replay buffer that grows
-    from one fit to the next does not trigger a recompile.
-    """
+def _step_impl(flow_params, flow_static, opt_state, optimizer, loss_sum, batch):
+    """One Adam step on a batch of shape (batch_size, n_dim)."""
 
     def loss_fn(params):
         flow = eqx.combine(params, flow_static)
@@ -60,6 +55,35 @@ def _step(flow_params, flow_static, opt_state, optimizer, loss_sum, batch):
     loss, grads = eqx.filter_value_and_grad(loss_fn)(flow_params)
     updates, opt_state = optimizer.update(grads, opt_state, flow_params)
     return eqx.apply_updates(flow_params, updates), opt_state, loss_sum + loss
+
+
+# Compiled per batch shape, not per number of batches, so a replay buffer that grows
+# from one fit to the next does not trigger a recompile.
+_step = eqx.filter_jit(_step_impl)
+
+
+# Number of consecutive Adam steps run inside one compiled call by ``_steps``.
+_STEPS_PER_CALL = 16
+
+
+@eqx.filter_jit
+def _steps(flow_params, flow_static, opt_state, optimizer, loss_sum, batches):
+    """``_STEPS_PER_CALL`` Adam steps on batches of shape (k, batch_size, n_dim).
+
+    The same updates as ``k`` calls of ``_step``, as one ``lax.scan``: for a small flow
+    the cost of a step is dominated by the call into compiled code, not by the
+    arithmetic. Compiled per (k, batch shape); ``fit_flow`` always passes the same k and
+    runs any remainder through ``_step``, so a growing buffer still never recompiles.
+    """
+
+    def body(carry, batch):
+        params, state, total = carry
+        return _step_impl(params, flow_static, state, optimizer, total, batch), None
+
+    (flow_params, opt_state, loss_sum), _ = jax.lax.scan(
+        body, (flow_params, opt_state, loss_sum), batches
+    )
+    return flow_params, opt_state, loss_sum
 
 
 def fit_flow(
@@ -124,7 +148,14 @@ def fit_flow(
     for _ in range(n_epochs):
         perm = rng.permutation(n)[: n_batches * batch_size]
         loss_sum = jnp.zeros((), z.dtype)
-        for batch in z[perm].reshape(n_batches, batch_size, -1):
+        batches = z[perm].reshape(n_batches, batch_size, -1)
+        n_scanned = (n_batches // _STEPS_PER_CALL) * _STEPS_PER_CALL
+        for i in range(0, n_scanned, _STEPS_PER_CALL):
+            flow_params, opt_state, loss_sum = _steps(
+                flow_params, flow_static, opt_state, optimizer, loss_sum,
+                batches[i : i + _STEPS_PER_CALL],
+            )
+        for batch in batches[n_scanned:]:
             flow_params, opt_state, loss_sum = _step(
                 flow_params, flow_static, opt_state, optimizer, loss_sum, batch
             )
